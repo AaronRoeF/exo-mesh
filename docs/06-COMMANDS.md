@@ -195,10 +195,21 @@ Per-store breakdown, so you delete the right thing.
 ## When an agent should stop guessing about your life
 
 ### Your agent knows nothing about your relationships — `exo-mail mcp`
-Speaks the Model Context Protocol on stdio, exposing the read-only tools: search,
-semantic, box, thread, contact. Point any MCP client at it and every agent, skill and
-draft you build reasons over the whole relationship instead of one inbox's fragment —
-from a file on your disk, under a retention policy you wrote yourself.
+Speaks the Model Context Protocol on stdio, exposing thirteen tools: eleven that only
+read (search, conversation, relationship, semantic, box, thread, contact, calendar, day,
+since, prep) and two that leave something behind (tag, reply_draft — local tags and a
+Gmail draft, never a sent message). Point any MCP client at it and every agent, skill
+and draft you build reasons over the whole relationship instead of one inbox's fragment
+— from a file on your disk, under a retention policy you wrote yourself.
+
+```bash
+exo-mail mcp
+exo-mail mcp --read-only    # only the eleven that read
+```
+
+`--read-only` is for an agent that should look and never touch: the two tools that write
+are not listed, and a call to either is refused. A call the server cannot make sense of
+is an error for that call alone; the server keeps running.
 
 ### An agent needs to decide whether calling this is worth it — `exo-mail skill`
 The capability surface as JSON: what this particular install can actually do.

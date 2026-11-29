@@ -68,15 +68,15 @@ winding down, a role ending, a move. The list of who to reach before the shared 
 disappears is computable, and almost nobody computes it.
 
 ## 5. Your agents stop guessing about your life
-**Today.** `exo-mail mcp` — nine tools over the Model Context Protocol
+**Today.** `exo-mail mcp` — thirteen tools over the Model Context Protocol
 
 Every agent you build wants context. The usual answers are to paste it in by hand, or to
 hand a vendor a copy of your inbox and hope the retention policy is one you would have
 written.
 
 Here the context is a file on your disk and the agent reads it through a documented tool
-contract with a stable JSON envelope, explicit error codes, and a clear line between the
-seven tools that read and the two that write. No key on the query path. See
+contract with a stable JSON envelope, explicit error codes, and a clear line between
+the eleven tools that read and the two that write. No key on the query path. See
 [AGENTS.md](../AGENTS.md).
 
 The consequence is that "prep me for this meeting" and "who should I reconnect with"

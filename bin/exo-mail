@@ -818,6 +818,24 @@ def cmd_storage(a):
 
 def cmd_storage_wrap(a): return cmd_storage(a)
 
+def _release_version():
+    """The version a release wrote: the newest `## ... vX.Y.Z` heading of the CHANGELOG.md beside
+    bin/. Looked for by the path this file was started through and then by the path it really has,
+    so an install whose bin/ is a symlink into a checkout finds the checkout's. A tree with no
+    changelog is not a release and says so."""
+    seen=set()
+    for me in (os.path.abspath(__file__), os.path.realpath(__file__)):
+        log=os.path.join(os.path.dirname(os.path.dirname(me)),"CHANGELOG.md")
+        if log in seen: continue
+        seen.add(log)
+        try:
+            with open(log,encoding="utf-8",errors="replace") as fh:
+                for ln in fh:
+                    m=re.match(r"^##\s.*?\bv(\d+\.\d+(?:\.\d+)?)\b",ln)
+                    if m: return m.group(1)
+        except OSError: continue
+    return "unreleased"
+
 def cmd_mcp(a):
     """Minimal stdio JSON-RPC MCP server exposing safe exo-mail tools.
     Irreversible verbs (send/spam/trash) are NOT served — a standing requirement; adding one is a
@@ -854,7 +872,15 @@ def cmd_mcp(a):
         if name=="semantic":
             xa=["semantic",a_["query"],"--account",a_.get("account","all"),"--limit",str(a_.get("limit",10))]+(["--since",a_["since"]] if a_.get("since") else []); return run(xa)
         if name=="box": return run(["box",a_["name"],"--account",a_.get("account","all"),"--limit",str(a_.get("limit",25))])
-        if name=="thread": return run(["thread",a_["id"],"--markdown"]) or {"ok":True}
+        if name=="thread":
+            # The command prints a thread as raw text and cannot print it as JSON, so parsing its
+            # output turned every thread that exists into an error. The exit code decides: 0 is the
+            # thread; anything else is the command's own JSON error. `--` ends the options, so the
+            # id is only ever an id (an id spelled --help is looked up, not obeyed).
+            r=subprocess.run([SELF,"thread","--markdown","--json","--",a_["id"]],capture_output=True,text=True)
+            if r.returncode==0 and r.stdout.strip(): return {"ok":True,"data":r.stdout,"summary":"thread %s"%a_["id"]}
+            try: return json.loads(r.stdout)
+            except Exception: return {"ok":False,"error":"thread could not be read","code":"API","hint":"","retryable":True}
         if name=="contact": return run(["contact",a_["action"]]+([a_["target"]] if a_.get("target") else [])+(["--days",str(a_["days"])] if a_.get("days") else []))
         if name=="tag": return run(["tag",a_["id"],*a_["ops"]])
         if name=="reply_draft": return run(["reply",a_["id"],"-m",a_["body"]])
@@ -889,19 +915,76 @@ def cmd_mcp(a):
             rows=[{"title":t,"start":st,"end":en,"calendar":cal,"source":src} for t,st,en,cal,src in c.execute(sql,pr)]
             c.close(); return {"ok":True,"data":rows,"summary":"%d events"%len(rows)}
         return {"ok":False,"error":"unknown tool"}
+    # ── one call, start to finish ──
+    # A call is checked against its tool's OWN declared schema before it is dispatched, and the
+    # dispatch is wrapped: a missing argument, a wrong type or a tool that raises is an error
+    # result for that one call. It used to be a KeyError that ended the server.
+    _KIND={"string":"a string","integer":"a whole number","array":"a list of strings"}
+    def _usage(text,hint=""): return {"ok":False,"error":text,"code":"USAGE","hint":hint,"retryable":False}
+    def checked(name,args):
+        """(error result or None, arguments). Keys the declaration does not name are passed through
+        untouched; a whole number written as a string or as 10.0 is accepted and made an int."""
+        tool=next((t for t in TOOLS if t["name"]==name),None)
+        if tool is None: return None,args                  # dispatch answers an unknown tool itself
+        if args is not None and not isinstance(args,dict): return _usage("%s: arguments must be an object"%name),args
+        a_=dict(args or {}); schema=tool["inputSchema"]; props=schema.get("properties",{}); need=schema.get("required",[])
+        hint="%s takes: %s"%(name,", ".join("%s (%s%s)"%(k,v.get("type","any"),", required" if k in need else "") for k,v in props.items()) or "no arguments")
+        for k in need:
+            if a_.get(k) is None: return _usage("%s: missing required argument %r"%(name,k),hint),args
+        for k,v in list(a_.items()):
+            spec=props.get(k)
+            if spec is None or v is None: continue
+            t=spec.get("type")
+            if t=="integer":
+                if isinstance(v,str) and re.fullmatch(r"-?\d+",v.strip()): v=int(v.strip())
+                elif isinstance(v,float) and v.is_integer(): v=int(v)
+                ok=isinstance(v,int) and not isinstance(v,bool); a_[k]=v
+            elif t=="string": ok=isinstance(v,str)
+            elif t=="array": ok=isinstance(v,list) and all(isinstance(x,str) for x in v)
+            else: ok=True
+            if not ok: return _usage("%s: argument %r must be %s"%(name,k,_KIND.get(t,t)),hint),args
+            if "enum" in spec and v not in spec["enum"]:
+                return _usage("%s: argument %r must be one of: %s"%(name,k,", ".join(spec["enum"])),hint),args
+        return None,a_
+    # ── read-only ──
+    # `exo-mail mcp --read-only`, or EXO_MAIL_MCP_READ_ONLY in the environment or the config file
+    # (the environment wins, as for every key). A tool writes when its own declaration does not say
+    # readOnlyHint true: there is no second list to keep in step. In read-only mode those tools are
+    # neither listed nor callable.
+    READ_ONLY=bool(getattr(a,"read_only",False)) or CFG.get("EXO_MAIL_MCP_READ_ONLY").strip().lower() in ("1","true","yes","on")
+    WRITERS=set(t["name"] for t in TOOLS if t["annotations"].get("readOnlyHint") is not True)
+    SERVED=[t for t in TOOLS if not (READ_ONLY and t["name"] in WRITERS)]
+    def call(name,args):
+        if READ_ONLY and isinstance(name,str) and name in WRITERS:
+            return {"ok":False,"error":"%s is not served: this server is read-only"%name,"code":"FORBIDDEN",
+                    "hint":"start exo-mail mcp without --read-only (and without EXO_MAIL_MCP_READ_ONLY) to use it","retryable":False}
+        bad,clean=checked(name,args)
+        if bad: return bad
+        try: res=dispatch(name,clean)
+        except Exception as e:      # the type only: a message can carry a path
+            return {"ok":False,"error":"%s failed: %s"%(name,type(e).__name__),"code":"API",
+                    "hint":"the call was well-formed; the tool itself failed","retryable":True}
+        if isinstance(res,dict): return res
+        return {"ok":False,"error":"%s returned no envelope"%name,"code":"API","hint":"","retryable":True}
     def send(o): sys.stdout.write(json.dumps(o)+"\n"); sys.stdout.flush()
+    VERSION=_release_version()
     for line in sys.stdin:
         line=line.strip()
         if not line: continue
         try: msg=json.loads(line)
         except Exception: continue
+        if not isinstance(msg,dict):
+            send({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"invalid request: a message is one JSON object"}}); continue
         mid=msg.get("id"); meth=msg.get("method")
         if meth=="initialize":
-            send({"jsonrpc":"2.0","id":mid,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"exo-mail","version":"0.1"}}})
+            send({"jsonrpc":"2.0","id":mid,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"exo-mail","version":VERSION}}})
         elif meth=="tools/list":
-            send({"jsonrpc":"2.0","id":mid,"result":{"tools":TOOLS}})
+            send({"jsonrpc":"2.0","id":mid,"result":{"tools":SERVED}})
         elif meth=="tools/call":
-            p=msg.get("params",{}); res=dispatch(p.get("name"),p.get("arguments"))
+            p=msg.get("params")
+            if not isinstance(p,dict):
+                send({"jsonrpc":"2.0","id":mid,"error":{"code":-32602,"message":"invalid params: tools/call takes an object with a name and arguments"}}); continue
+            res=call(p.get("name"),p.get("arguments"))
             send({"jsonrpc":"2.0","id":mid,"result":{"content":[{"type":"text","text":json.dumps(res)}],"isError":not res.get("ok",True)}})
         elif meth in ("notifications/initialized","notifications/cancelled"): pass
         elif mid is not None:
@@ -1088,6 +1171,7 @@ def main():
     iw=sub.add_parser("intro",parents=[common], help="who you already know who knows them"); iw.add_argument("target"); iw.add_argument("--min-edges",type=int,default=1); iw.set_defaults(fn=cmd_intro)
     st=sub.add_parser("storage",parents=[common], help="where the disk went, per store"); st.set_defaults(fn=cmd_storage)
     mc=sub.add_parser("mcp",parents=[common], help="hand the whole thing to an agent over MCP (stdio)"); mc.set_defaults(fn=cmd_mcp)
+    mc.add_argument("--read-only",action="store_true",dest="read_only",help="serve only the tools that read: tag and reply_draft are neither listed nor callable")
     sk=sub.add_parser("skill",parents=[common], help="print the machine-readable capability surface"); sk.set_defaults(fn=cmd_skill)
     a=p.parse_args(); sys.exit(a.fn(a))
 if __name__=="__main__": main()

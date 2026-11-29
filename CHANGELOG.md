@@ -4,6 +4,10 @@ Releases of exo-mesh. Each entry names the source commit it was exported from.
 
 ---
 
+## [2026-11-29] — v0.5.2 — MCP server: a bad call is an error for that call and no longer ends the server; the thread tool returns the thread; --read-only serves no tool that writes; the server reports its release version
+- Source commit: 051b4cf
+
+
 ## [2026-10-06] — v0.5.1 — Contacts: a people file's personal_email / email_personal keys now count when merging one person across address books.
 - Source commit: 8d9b15b
 

@@ -21,14 +21,24 @@ endpoint and stop. A human opens Gmail and presses Send.
 
 The same is true of destructive Gmail verbs: nothing in this repository calls
 `messages.trash`, `messages.delete`, or sets `SPAM`. The MCP server
-(`exo-mail mcp`) serves ten tools — `search`, `semantic`, `box`, `thread`,
-`contact`, `tag`, `reply_draft`, `day`, `calendar`, `since` — and that list is the
-whole surface. Every one of them declares its effect class in MCP `annotations`;
-only `tag` and `reply_draft` are not read-only.
+(`exo-mail mcp`) serves thirteen tools — `search`, `conversation`, `relationship`,
+`semantic`, `box`, `thread`, `contact`, `calendar`, `day`, `since`, `prep`, `tag`,
+`reply_draft` — and that list is the whole surface. Every one of them declares its
+effect class in MCP `annotations`; only `tag` and `reply_draft` are not read-only.
+
+Started as `exo-mail mcp --read-only` (or with `EXO_MAIL_MCP_READ_ONLY=1`), the server
+does not list those two and refuses a call to either. Which tools those are is read from
+the declarations themselves, so a write tool added later cannot slip past the switch.
 
 If you are reading this to decide whether to point an autonomous agent at it: the
 worst an agent can do with the full surface is retag your mail, create Gmail labels,
-and leave you drafts. Those are all things you can undo.
+and leave you drafts. Those are all things you can undo. With `--read-only` it can do
+none of them.
+
+A malformed tool call — a missing argument, a wrong type — is answered with an error for
+that call. It does not end the server, and it does not run the tool. When a tool fails
+while it runs, the error names the tool and the kind of failure and nothing else: no
+path on your machine is passed back to the caller.
 
 ---
 

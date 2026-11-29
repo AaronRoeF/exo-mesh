@@ -210,15 +210,29 @@ exo-mesh-bedrock-apply --apply    # writes person files
 ## Hand the whole thing to an agent
 
 ```sh
-exo-mail mcp      # stdio JSON-RPC
+exo-mail mcp                # stdio JSON-RPC
+exo-mail mcp --read-only    # the same, without the two tools that write
 ```
 
-Nine tools, all read-or-draft: `search`, `semantic`, `box`, `thread`, `contact`,
-`tag`, `reply_draft`, `day`, `calendar`. Irreversible verbs are not served, because
-they do not exist ([03-SAFETY.md](03-SAFETY.md)).
+Thirteen tools. Eleven only read: `search`, `conversation`, `relationship`, `semantic`,
+`box`, `thread`, `contact`, `calendar`, `day`, `since`, `prep`. Two leave something
+behind: `tag` (local tags) and `reply_draft` (a Gmail draft). Irreversible verbs are not
+served, because they do not exist ([03-SAFETY.md](03-SAFETY.md)).
+
+`--read-only`, or `EXO_MAIL_MCP_READ_ONLY=1` in the environment or the config file,
+serves the eleven: `tag` and `reply_draft` are not listed, and a call to either is
+refused. Use it for an agent that should look and never touch.
+
+A call a tool cannot make sense of (a missing argument, a wrong type, a value outside a
+listed set) comes back as an error for that call, with `code: "USAGE"` and the name of
+the argument. So does a tool that fails while it runs, with `code: "API"`. The server
+keeps running in both cases.
+
+The server tells the client which release it is: the version of the release it was
+installed from, or `unreleased` when it runs from a tree that was never released.
 
 Register it with any MCP client by pointing the command at `bin/exo-mail` with the
-argument `mcp`:
+argument `mcp` (add `"--read-only"` to `args` for the read-only server):
 
 ```json
 {

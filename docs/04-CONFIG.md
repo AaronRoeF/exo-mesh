@@ -100,6 +100,7 @@ set `EXO_MAIL_EMAIL_<ACCOUNT>` explicitly.
 | `EXO_MAIL_CAPS_URL` | a page `exo-mesh caps` points at. Unset = the line is omitted |
 | `EXO_MAIL_SYNC_LOG` | sync log path (default `$EXO_MAIL_HOME/sync.log`) |
 | `EXO_OAUTH_PORT` | loopback port for `exo-cal auth` (default `55871`) |
+| `EXO_MAIL_MCP_READ_ONLY` | set to `1` (or `true`, `yes`, `on`), `exo-mail mcp` serves only the tools that read, exactly as `exo-mail mcp --read-only` does: `tag` and `reply_draft` are neither listed nor callable. In the config file it makes every server started on the machine read-only; in the environment it does so for that one server. Unset = all tools |
 
 ### Per-run flags, not config
 

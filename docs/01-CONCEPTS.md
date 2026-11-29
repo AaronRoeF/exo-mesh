@@ -192,5 +192,6 @@ with typed exit codes — 0 OK, 1 Usage, 2 NotFound, 3 Auth, 4 Forbidden,
 5 RateLimit, 6 Network, 7 API, 8 Ambiguous. On a terminal it prints a table instead.
 
 That contract is the point: it is what makes the whole surface safe to hand to a
-program. `exo-mail mcp` serves the read-only subset over stdio JSON-RPC as an MCP
-server for exactly that reason.
+program. `exo-mail mcp` serves it over stdio JSON-RPC as an MCP server for exactly that
+reason: every tool that reads, and two that write nothing but a local tag or a draft.
+`exo-mail mcp --read-only` serves only the ones that read.
