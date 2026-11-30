@@ -59,6 +59,13 @@ each person. Formal email can be stone cold while you text every week.
 **One person, not four strangers.** A work address, a personal Gmail and a mobile
 number resolve to a single identity, so "who is this?" has one complete answer.
 
+**Who someone is to you, in a file any agent can read.** `exo-mesh-whom "Jordan Rivera"`
+prints one [WHOM.md](https://github.com/AaronRoeF/whom) record: who they are to you, what
+has passed between you, what one of you said you will do, and what you both said, a source
+and a date on every line. What it finds in mail is marked `unconfirmed`, it never guesses
+who you mean, and with `--save` it keeps a file per person that you correct by hand and a
+refresh never overwrites. The MCP tool `whom` hands the same record to an agent.
+
 **Get told who you're losing before they're gone.** `exo-mail contact drift
 --days 120` reports who has gone quiet across *every* channel — not the
 email-shaped shadow of it. No false alarm about someone you saw on Tuesday.
@@ -158,6 +165,7 @@ do not need any of the others to use this.
 |---|---|
 | **[exo](https://github.com/AaronRoeF/exo)** | The layer this plugs into — memory, skills, hooks and MCP servers that compound across sessions. exo-mesh is where its relationship context comes from. Start there if you want the whole environment rather than the mail and relationship half. |
 | **[claude-code-patterns](https://github.com/AaronRoeF/claude-code-patterns)** | The field-tested patterns this was built with — what worked, what did not, and why. Read it if you want to build something like this rather than run this. |
+| **[WHOM.md](https://github.com/AaronRoeF/whom)** | The open file format `exo-mesh-whom` writes: one Markdown file per person, four sections (Who, History, Open, Mutual), a source on every line. exo-mesh is its first producer; any program can read or write it. |
 | **[apply-what-you-read](https://github.com/AaronRoeF/apply-what-you-read)** | The same local-first shape applied to books instead of people: your highlights become one short lesson a day, on your own disk. |
 
 ---

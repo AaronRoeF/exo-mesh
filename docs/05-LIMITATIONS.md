@@ -78,6 +78,18 @@ together" from "we still talk although nothing makes us." `bedrock candidates` e
 a review list; a human confirms. If you were hoping for an automatic answer, this is
 not it.
 
+## A WHOM.md record's Open lines are found by a rule over English
+
+`exo-mesh-whom` finds what someone said they will do with a regular expression over
+English mail: a first-person "I'll" or "we will" sentence with no hedge, no condition and
+no request in it. It misses other languages and other phrasings, and it cannot tell a
+promise already kept from one still open. That is why every line it finds is marked
+`unconfirmed` — something to check, which the WHOM.md format
+(https://github.com/AaronRoeF/whom) obliges every reader to treat as such. Texts are not
+read for promises at all, and a Mutual entry, which needs both people's words, is never
+inferred. A promise is matched to one you already settled by its text, so a promise
+reworded in a later mail is found again.
+
 ## No deletion, no send, no undo tooling
 
 No send path exists, which is a feature. But it also means there is no outbox, no

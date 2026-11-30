@@ -34,7 +34,7 @@ __all__ = [
     "accounts", "email_for", "emails", "self_emails", "owner_name", "owner_short",
     "signoff", "notes_dir", "people_dir", "workdir", "archdoc_out", "caps_url",
     "notmuch_bin", "col_of", "row_get", "account_maildir", "describe",
-    "observations_dir",
+    "observations_dir", "whom_dir", "mcp_whom_max_chars", "MCP_WHOM_MAX_CHARS_DEFAULT",
 ]
 
 BIN = os.path.dirname(os.path.abspath(__file__))
@@ -267,6 +267,25 @@ def people_dir():
     return os.path.join(n, "people") if n else ""
 
 
+def whom_dir():
+    """The owner's WHOM.md files (https://github.com/AaronRoeF/whom), one <name>.whom.md per
+    person: what `exo-mesh-whom --save` writes and every later run reads and refreshes. Inside
+    exo-mail's own store by default, never in a notes vault. Unlike the databases beside it, a
+    WHOM.md file holds what you wrote and cannot be rebuilt: back it up."""
+    return _path("EXO_MAIL_WHOM", os.path.join(store(), "whom"))
+
+
+MCP_WHOM_MAX_CHARS_DEFAULT = 8000
+
+
+def mcp_whom_max_chars():
+    """The size limit, in characters, of a record the MCP tool `whom` returns when the call gives
+    none: EXO_MAIL_MCP_WHOM_MAX_CHARS if it is a positive whole number, else 8000. The command
+    line has no default limit."""
+    v = get("EXO_MAIL_MCP_WHOM_MAX_CHARS").strip()
+    return int(v) if v.isdigit() and int(v) > 0 else MCP_WHOM_MAX_CHARS_DEFAULT
+
+
 def observations_dir():
     """Where a tool drops a note when it decided something on its own. Unset falls back
     to the workdir, so an unconfigured install still records its own decisions somewhere
@@ -337,6 +356,8 @@ def describe():
         "signoff": signoff(),
         "notes_dir": notes_dir(),
         "people_dir": people_dir(),
+        "whom_dir": whom_dir(),
+        "mcp_whom_max_chars": mcp_whom_max_chars(),
         "workdir": workdir(),
         "archdoc_out": archdoc_out(),
         "caps_url": caps_url(),

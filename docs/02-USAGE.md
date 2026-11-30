@@ -56,6 +56,24 @@ exo-mail bedrock candidates --min-span 10 --alive-months 6 --json
 Read-only. See [01-CONCEPTS.md](01-CONCEPTS.md#bedrock) for the four criteria and why
 the fourth is yours.
 
+### One person as a WHOM.md record
+
+```sh
+exo-mesh-whom jordan@acme.example              # or a phone number, or a full name
+exo-mesh-whom "Jordan Rivera" --max-chars 1200  # cut to fit, in the format's own order
+exo-mesh-whom jordan@acme.example --quotes      # allow their words, inside double quotes
+exo-mesh-whom jordan@acme.example --save        # refresh your WHOM.md file about them
+```
+
+The answer to "who is this person to me?" as one WHOM.md record — the open format at
+https://github.com/AaronRoeF/whom: Who, History, Open (what one of you said you will
+do) and Mutual (what you both said), a source and a date on every line. What it finds
+in mail is marked `unconfirmed`, and it never infers a Mutual entry. Someone it does not
+know, or a name two people share, is a record too, never a guess. With `--save` it
+keeps one WHOM.md file per person that you can correct by hand: a later run refreshes
+it and leaves every line of yours as you wrote it. See
+[06-COMMANDS.md](06-COMMANDS.md#you-want-who-someone-is-to-you-in-one-record--exo-mesh-whom).
+
 ---
 
 ## Make the pile navigable once, instead of every morning
@@ -214,13 +232,13 @@ exo-mail mcp                # stdio JSON-RPC
 exo-mail mcp --read-only    # the same, without the two tools that write
 ```
 
-Thirteen tools. Eleven only read: `search`, `conversation`, `relationship`, `semantic`,
-`box`, `thread`, `contact`, `calendar`, `day`, `since`, `prep`. Two leave something
+Fourteen tools. Twelve only read: `search`, `conversation`, `relationship`, `semantic`,
+`box`, `thread`, `contact`, `calendar`, `day`, `since`, `prep`, `whom`. Two leave something
 behind: `tag` (local tags) and `reply_draft` (a Gmail draft). Irreversible verbs are not
 served, because they do not exist ([03-SAFETY.md](03-SAFETY.md)).
 
 `--read-only`, or `EXO_MAIL_MCP_READ_ONLY=1` in the environment or the config file,
-serves the eleven: `tag` and `reply_draft` are not listed, and a call to either is
+serves the twelve: `tag` and `reply_draft` are not listed, and a call to either is
 refused. Use it for an agent that should look and never touch.
 
 A call a tool cannot make sense of (a missing argument, a wrong type, a value outside a
@@ -230,6 +248,10 @@ keeps running in both cases.
 
 The server tells the client which release it is: the version of the release it was
 installed from, or `unreleased` when it runs from a tree that was never released.
+
+`whom` returns the WHOM.md record itself as its text (https://github.com/AaronRoeF/whom),
+not a JSON envelope, cut to 8000 characters unless the call says otherwise; set
+`EXO_MAIL_MCP_WHOM_MAX_CHARS` to change that default. It never writes.
 
 Register it with any MCP client by pointing the command at `bin/exo-mail` with the
 argument `mcp` (add `"--read-only"` to `args` for the read-only server):

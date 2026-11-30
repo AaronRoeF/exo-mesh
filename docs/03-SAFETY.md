@@ -21,8 +21,8 @@ endpoint and stop. A human opens Gmail and presses Send.
 
 The same is true of destructive Gmail verbs: nothing in this repository calls
 `messages.trash`, `messages.delete`, or sets `SPAM`. The MCP server
-(`exo-mail mcp`) serves thirteen tools — `search`, `conversation`, `relationship`,
-`semantic`, `box`, `thread`, `contact`, `calendar`, `day`, `since`, `prep`, `tag`,
+(`exo-mail mcp`) serves fourteen tools — `search`, `conversation`, `relationship`,
+`semantic`, `box`, `thread`, `contact`, `calendar`, `day`, `since`, `prep`, `whom`, `tag`,
 `reply_draft` — and that list is the whole surface. Every one of them declares its
 effect class in MCP `annotations`; only `tag` and `reply_draft` are not read-only.
 
@@ -62,6 +62,13 @@ path on your machine is passed back to the caller.
 `imessage/snapshot.db`, `imessage/fts.db`, `audit.jsonl`, `sender-rules.tsv`,
 `mesh-suppress.tsv`, the sync log. Every `.db` is derived; delete it and the tool
 that owns it rebuilds it.
+
+One exception, and it is not derived: `whom/`, your WHOM.md files
+(https://github.com/AaronRoeF/whom), one per person. Only `exo-mesh-whom --save` writes
+there, one file at a time, by a temporary file and a rename; it never overwrites a file
+that does not pass the format's lint, and it leaves every line you wrote, and your
+`## Private` section, exactly as they were. Nothing rebuilds these files: back them up.
+`EXO_MAIL_WHOM` moves the directory. The MCP tool `whom` never writes.
 
 ### notmuch tags — local, reversible, namespaced
 

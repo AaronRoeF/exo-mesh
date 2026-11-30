@@ -91,6 +91,7 @@ set `EXO_MAIL_EMAIL_<ACCOUNT>` explicitly.
 |---|---|
 | `EXO_MAIL_NOTES` | the journal line in `exo-day`, and the default location of the people dir |
 | `EXO_MAIL_PEOPLE` | person-file enrichment across the mesh; `exo-mesh-bedrock-apply` |
+| `EXO_MAIL_WHOM` | the directory of your WHOM.md files (https://github.com/AaronRoeF/whom), one `<name>.whom.md` per person, which `exo-mesh-whom` reads and `exo-mesh-whom --save` writes (default `<store>/whom`). Unlike the databases beside it, nothing rebuilds these files: back them up |
 | `EXO_MAIL_BEDROCK_STAGE` | where `exo-mesh-bedrock-apply` reads its confirmed list (default `<workdir>/bedrock-confirmed.tsv`) |
 | `EXO_MAIL_ARCHDOC_OUT` | where `exo-mail-archdoc` writes (default `<workdir>/exo-mail.md`) |
 | `EXO_MAIL_STATE_BACKUP` | the sync copies hand-authored rule files here. Unset = step skipped |
@@ -101,6 +102,7 @@ set `EXO_MAIL_EMAIL_<ACCOUNT>` explicitly.
 | `EXO_MAIL_SYNC_LOG` | sync log path (default `$EXO_MAIL_HOME/sync.log`) |
 | `EXO_OAUTH_PORT` | loopback port for `exo-cal auth` (default `55871`) |
 | `EXO_MAIL_MCP_READ_ONLY` | set to `1` (or `true`, `yes`, `on`), `exo-mail mcp` serves only the tools that read, exactly as `exo-mail mcp --read-only` does: `tag` and `reply_draft` are neither listed nor callable. In the config file it makes every server started on the machine read-only; in the environment it does so for that one server. Unset = all tools |
+| `EXO_MAIL_MCP_WHOM_MAX_CHARS` | the size limit, in characters, of the record the MCP tool `whom` returns when a call gives no `max_chars` (default 8000). A positive whole number; anything else is ignored and the default stands. The command line, `exo-mesh-whom`, has no default limit |
 
 ### Per-run flags, not config
 

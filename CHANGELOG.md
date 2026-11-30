@@ -4,6 +4,10 @@ Releases of exo-mesh. Each entry names the source commit it was exported from.
 
 ---
 
+## [2026-11-29] — v0.6.0 — whom: one person as a WHOM.md record (https://github.com/AaronRoeF/whom), read-only over MCP with a default size limit of 8000 characters you can change (EXO_MAIL_MCP_WHOM_MAX_CHARS); exo-mesh whom on the command line, --save refreshes your own file; fourteen MCP tools
+- Source commit: 1fb13d8
+
+
 ## [2026-11-29] — v0.5.2 — MCP server: a bad call is an error for that call and no longer ends the server; the thread tool returns the thread; --read-only serves no tool that writes; the server reports its release version
 - Source commit: 051b4cf
 

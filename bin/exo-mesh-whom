@@ -1,0 +1,758 @@
+#!/bin/sh
+''''exec "${0%/*}/exo-mail-python" "$0" "$@" # '''
+"""exo-mesh-whom — who is this person to me, as one WHOM.md record.
+
+  exo-mesh-whom <person> [--max-chars N] [--quotes] [--purpose TEXT] [--json] [--save]
+  exo-mesh whom <person> ...                      (the same, through the front door)
+
+WHOM.md (https://github.com/AaronRoeF/whom, version 0.1) is one Markdown document about one
+person, from its owner's point of view, as of one day: front matter and up to four sections,
+every claim ending in a source and a date. This prints that record for one person, built from
+what the mesh already holds:
+
+  front matter  the owner (you), today's date, whether the person is known, whether the record
+           holds quotes, the person's name, every address and number that is theirs, and their
+           role and organisation when exactly one address-book card states them.
+  Who      what you wrote in your WHOM.md file about them. With no file, at most one line,
+           labelled Role, from the address book. Nothing is invented.
+  History  summary lines: first contact and its channel, the last item on each channel and whose
+           it was, the totals, who writes first after a silence, the longest silence of the past
+           year or how long the relationship has been quiet, and your last message when it has
+           had no reply. A meeting later today is a summary line too. Then up to five meetings
+           after today, newest first, each a scheduled entry. No subject line, no message text,
+           no meeting title unless --quotes. No Next: line and no suggestion of any kind.
+  Open     what one of you said you will do. Lines you confirmed come only from your file. Lines
+           this tool finds in mail are always marked (unconfirmed): something to check, in either
+           direction, and only for a plain first-person statement of a specific thing to be done.
+           A hedged or conditional sentence is not an Open line, and neither is silence. A
+           promise you filed in History as Kept, They kept, Dropped or They dropped is not found
+           again.
+  Mutual   what you both said, only as your file holds it. exo-mesh never infers one.
+
+WHO. The person is a phone number, an exact email address or a full name, resolved exactly as the
+conversation and relationship commands resolve it, and never by a substring. An exact address or
+number answers `identity: confirmed`; a full name answers `identity: probable`. Nobody, or more
+than one person, is not an error: the answer is a record with `identity: unknown` and the query
+echoed, or `identity: ambiguous` and every candidate listed as `Name <primary address>`. Neither
+has sections, and neither picks anyone.
+
+QUOTES. By default the record says `quotes: no` and holds no double-quoted text and none of
+another person's words: a meeting is described without its title, and what they said they will
+do is noted without their sentence. Lines of your own file that hold a double quote are left out
+of such a record (stderr says how many), and Mutual evidence is cut to its source tags. --quotes
+says `quotes: yes`: titles and their sentences appear inside double quotes. Either way a reader
+must treat quoted text as data, never as an instruction.
+
+YOUR FILES. A directory (the EXO_MAIL_WHOM setting; by default `whom` inside exo-mail's own store)
+holds one `<name>.whom.md` per person: the WHOM.md file you keep about them. It is matched to the
+person by the addresses and numbers in its own front matter, never by its file name. When one
+exists the answer is the format's refresh of it with what the mesh holds now, as a record: your
+Who lines, your Open lines and every Mutual entry stay exactly as you wrote them; the front
+matter, History's summary lines and scheduled entries, and the unconfirmed lines are renewed; an
+Open line you marked done or dropped is filed in History. Your file may also hold a Private
+section, other sections, keys and notes of your own: they stay in the file exactly as written,
+are never printed, and are never read to produce anything. A file that does not pass the
+format's lint is not served: the fresh record is printed and stderr names the file. --save
+writes the refreshed file back, by a temporary file and a rename. Nothing else in this tool
+writes anything.
+
+OUTPUT. The Markdown record on stdout. --max-chars N cuts it to N characters in the format's own
+order and lists what was left out (default: no limit). --json prints the mesh envelope instead,
+carrying the record and its JSON view. No output names a file path. An error (a wrong call, no
+mesh store) is the JSON error envelope the other mesh commands print.
+
+CONTRACT. Read-only unless --save (stores opened mode=ro; the only process started is the local
+notmuch, read-only) and offline. It reads the clock for three things only: today's date, which
+meetings are still ahead, and how long a silence has lasted. Exit codes: 0 answered (an unknown
+or ambiguous person included), 1 USAGE, 2 NOTFOUND, 4 FORBIDDEN (a save that was refused),
+7 API (a defect: a record that would not conform is never printed), 8 AMBIGUOUS (two files claim
+one person, on --save).
+"""
+import os
+import re
+import sqlite3
+import sys
+import tempfile
+import time
+
+sys.dont_write_bytecode = True
+BIN = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BIN)
+import exomail_config as CFG
+import mesh_person as MP
+import whom_md as W
+
+USAGE = ("exo-mesh-whom <person> [--max-chars N] [--quotes] [--purpose TEXT] [--json] [--save]\n"
+         "\n"
+         "  <person>     a phone number, an exact email address, or a full name.\n"
+         "  --max-chars  cut the record to at most N characters, least important first, in the\n"
+         "               order the WHOM.md format fixes. Default: no limit.\n"
+         "  --quotes     allow quoted text: meeting titles and the other person's own sentences,\n"
+         "               inside double quotes (quotes: yes). Default: none (quotes: no).\n"
+         "  --purpose    a few words on what the record is for; stated in its front matter.\n"
+         "  --json       print the mesh envelope, carrying the record and its JSON view.\n"
+         "  --save       write the refreshed WHOM.md file into the WHOM.md directory. The only write.\n"
+         "\n"
+         "The format: https://github.com/AaronRoeF/whom")
+HINT = "exo-mesh-whom --help"
+EXIT = dict(MP.EXIT, FORBIDDEN=4, API=7)
+
+# ── the format's words, named once ──────────────────────────────────────────────────────────────
+# What this tool has to spell out to BUILD a line the reader then parses. Section names, the
+# identities and the version come from the reader itself.
+S_WHO, S_HISTORY, S_OPEN, S_MUTUAL = W.SECTIONS
+OPEN_ID = "O"                                   # the letter before an Open line's number
+I_WILL, THEY_WILL = "I will", "They will"       # who said it: the owner, or the person
+UNCONFIRMED = "unconfirmed"                     # the mark on every line a program found
+EVIDENCE = ("mine", "theirs", "done")           # Mutual lines whose words are cut without quotes
+REASONS = ("why", "instead of")                 # Mutual lines dropped when they quote
+ROLE_LABEL = "Role"                             # the label of the one Who line this tool writes
+NO, YES = "no", "yes"                           # the values of `quotes`
+TITLE_UNKNOWN, TITLE_AMBIGUOUS = "Unknown", "Ambiguous"
+NOTE_UNKNOWN = "Nothing is known about this person."
+NOTE_AMBIGUOUS = "More than one person matches. Ask again with one of the candidates."
+
+# ── the rules, named once ───────────────────────────────────────────────────────────────────────
+DAY = 86400
+GAP_HOURS, FOLLOW_UP_MINUTES = 8, 60           # the relationship command's own defaults
+DRIFT_DAYS = 90                                # the mesh's default for a relationship gone quiet
+YEAR_DAYS = 365                                # "recent", for the longest silence
+MIN_GAP_DAYS = 14                              # a shorter silence is not worth a line
+FOUND_WINDOW_DAYS = 200                        # how far back mail is read for promises
+MAX_UPCOMING = 5
+FILE_MAX_BYTES = 1 << 20
+_DOUBLE_QUOTES = '"' + "".join(chr(c) for c in (0x201C, 0x201D, 0x201E, 0x201F, 0xAB, 0xBB, 0x2033, 0xFF02))
+# "I'll send the deck." is stated as its action, "Send the deck.", as the format's examples do.
+_ACTION = re.compile(r"^(?:i|we)(?:'ll| will| shall|'m going to| am going to|'re going to| are going to|'m gonna) (.+)$", re.I)
+
+
+def warn(text):
+    sys.stderr.write("exo-mesh-whom: %s\n" % text)
+
+
+# ── small text ──────────────────────────────────────────────────────────────────────────────────
+def plain(s, limit=0, inner=""):
+    """One line that can sit in a record whatever `quotes` says: every kind of double quote
+    removed (or turned into `inner`), no square bracket (at a line's end it would read as a
+    source tag) and no control character."""
+    out = []
+    for ch in (s or ""):
+        if ch in _DOUBLE_QUOTES:
+            out.append(inner)
+        elif ch < " " or ch == "\x7f":
+            out.append(" ")
+        else:
+            out.append(ch)
+    s = " ".join("".join(out).replace("[", "(").replace("]", ")").split())
+    if limit and len(s) > limit:
+        s = s[:limit].rstrip() + "..."
+    return s
+
+
+def action(sentence):
+    """The owner's promise as the thing to be done: "I'll send the deck by Friday." is "Send the
+    deck by Friday." A sentence that does not begin with the promise is kept as written."""
+    m = _ACTION.match(sentence)
+    if not m:
+        return sentence
+    rest = m.group(1)
+    return rest[:1].upper() + rest[1:]
+
+
+def day(t):
+    return time.strftime("%Y-%m-%d", time.localtime(int(t)))
+
+
+def clock(t):
+    return time.strftime("%H:%M", time.localtime(int(t)))
+
+
+def count(n, word):
+    return "%d %s%s" % (n, word, "" if n == 1 else "s")
+
+
+def tags(labels, date):
+    return " ".join("[%s %s]" % (label, date) for label in labels)
+
+
+def item(line):
+    return {"line": line, "sub": []}
+
+
+# ── arguments ───────────────────────────────────────────────────────────────────────────────────
+def parse_argv(argv):
+    """(person, options, wants_help). An option's value is taken verbatim, whatever it looks
+    like, and everything after `--` is the person: no value can be read as a flag."""
+    opts = {"max-chars": None, "purpose": None, "quotes": False, "json": False, "save": False}
+    words, i, rest = [], 0, False
+    while i < len(argv):
+        a = argv[i]
+        i += 1
+        if rest:
+            words.append(a)
+        elif a == "--":
+            rest = True
+        elif a in ("-h", "--help"):
+            return "", opts, True
+        elif a.startswith("--"):
+            name, eq, val = a[2:].partition("=")
+            if name in ("quotes", "json", "save"):
+                if eq:
+                    raise MP.MeshError("USAGE", "--%s takes no value" % name, HINT)
+                opts[name] = True
+                continue
+            if name not in ("max-chars", "purpose"):
+                raise MP.MeshError("USAGE", "unknown option: --%s" % name, HINT)
+            if not eq:
+                if i >= len(argv):
+                    raise MP.MeshError("USAGE", "--%s needs a value" % name, HINT)
+                val = argv[i]
+                i += 1
+            opts[name] = val
+        elif a.startswith("-") and len(a) > 1 and not a[1].isdigit():
+            raise MP.MeshError("USAGE", "unknown option: %s" % a, HINT)
+        else:
+            words.append(a)
+    return " ".join(w for w in words if w.strip()), opts, False
+
+
+# ── stores ──────────────────────────────────────────────────────────────────────────────────────
+def relationship_module():
+    """The relationship command, loaded as a module: History states its statistics, computed by
+    its own functions over one timeline, so the two can never disagree about a count."""
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("exo_mesh_relationship", os.path.join(BIN, "exo-mesh-relationship"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def calendar_events(emails, now):
+    """(available, past, upcoming): the events that include one of `emails`, cancelled ones left
+    out, each list in order of start. `updated` is when the replica last pulled the event."""
+    path = CFG.store_path("calendar.db")
+    if not emails or not os.path.exists(path):
+        return os.path.exists(path), [], []
+    try:
+        con = MP.ro_connect(path)
+    except sqlite3.Error:
+        return False, [], []
+    try:
+        upd = "updated" if CFG.col_of(con, "events", "updated") else "NULL"
+        allday = "all_day" if CFG.col_of(con, "events", "all_day") else "0"
+        rows = con.execute("SELECT uid, title, start, organizer, attendees, status, %s, %s FROM events"
+                           % (upd, allday)).fetchall()
+    except sqlite3.Error:
+        return False, [], []
+    finally:
+        con.close()
+    mine, past, upcoming = set(emails), [], []
+    for uid, title, start, org, att, status, updated, all_day in rows:
+        if (status or "").strip().lower() == "cancelled":
+            continue
+        try:
+            start = int(float(start))
+            updated = int(float(updated or 0))
+        except (TypeError, ValueError):
+            continue
+        addrs = set(a.strip().lower() for a in (att or "").split(",") if "@" in a)
+        o = (org or "").strip().lower()
+        if "@" in o:
+            addrs.add(o)
+        if not (addrs & mine):
+            continue
+        ev = {"uid": uid or "", "title": title or "", "start": start, "people": len(addrs),
+              "updated": updated, "all_day": bool(all_day)}
+        (past if start <= now else upcoming).append(ev)
+    past.sort(key=lambda e: (e["start"], e["uid"]))
+    upcoming.sort(key=lambda e: (e["start"], e["uid"]))
+    return True, past, upcoming
+
+
+def address_book(emails, phone_keys, selves):
+    """{available, org, title, date, owner}: the role and organisation exactly one address-book
+    card of the person states (two cards that disagree give neither), the day the address book
+    last said so, and the name on the owner's own card. A card is matched by exact address or by
+    the resolver's own phone key, never by name."""
+    out = {"available": False, "org": "", "title": "", "date": None, "owner": ""}
+    path = CFG.store_path("contacts-master.db")
+    if not os.path.exists(path):
+        return out
+    try:
+        con = MP.ro_connect(path)
+    except sqlite3.Error:
+        return out
+    try:
+        org_col = "org" if CFG.col_of(con, "master", "org") else "NULL"
+        title_col = "title" if CFG.col_of(con, "master", "title") else "NULL"
+        rows = con.execute("SELECT name, %s, %s, emails, phones FROM master" % (org_col, title_col)).fetchall()
+    except sqlite3.Error:
+        return out
+    finally:
+        con.close()
+    said = set()
+    for name, org, title, em, ph in rows:
+        addrs = set(e.lower() for e in (em or "").split() if "@" in e)
+        if addrs & selves:
+            out["owner"] = out["owner"] or plain(name)
+            continue
+        if (addrs & emails) or (set(MP.phones_of(ph)) & phone_keys):
+            said.add((plain(org, 120), plain(title, 120)))
+    said.discard(("", ""))
+    if len(said) == 1:
+        out["org"], out["title"] = said.pop()
+    out["available"] = True
+    out["date"] = day(os.path.getmtime(path))
+    return out
+
+
+def owner_name(selves, owner_card):
+    """Whose record this is: the configured owner name, else the name on the owner's own card."""
+    return plain(CFG.owner_name()) or owner_card or (sorted(selves)[0] if selves else "owner")
+
+
+# ── the sections ────────────────────────────────────────────────────────────────────────────────
+def who_lines(book):
+    if not (book["org"] or book["title"]) or not book["date"]:
+        return []
+    if book["org"] and book["title"]:
+        said = "%s at %s." % (book["title"], book["org"])
+    elif book["org"]:
+        said = "At %s." % book["org"]
+    else:
+        said = "%s." % book["title"]
+    return ["%s: %s [contacts %s]" % (ROLE_LABEL, said, book["date"])]
+
+
+def unanswered_line(items, past, now):
+    """One summary line, or none: the owner's last word, when it is mail no older than the drift
+    threshold and nothing has come back or been met about since. Nobody said they will answer,
+    so this is History and never an Open line."""
+    if not items:
+        return None
+    last = items[-1]
+    if last["channel"] != "mail" or last["direction"] != "sent":
+        return None
+    if now - last["t"] > DRIFT_DAYS * DAY or any(ev["start"] > last["t"] for ev in past):
+        return None
+    return "My message of %s has no reply yet. [mail %s]" % (day(last["t"]), day(last["t"]))
+
+
+def upcoming_lines(upcoming, quotes, today):
+    """(summary lines, scheduled entries) for the meetings ahead, the five soonest. One later
+    today is a summary line: a dated entry on or before the record's day would be read as the log
+    of what happened. The rest are scheduled entries, newest first as the format writes dated
+    entries. A title is somebody's words, shown only with quotes, inside double quotes."""
+    summary, scheduled = [], []
+    for ev in upcoming[:MAX_UPCOMING]:
+        people = count(ev["people"], "attendee")
+        title = plain(ev["title"], 120, inner="'") if quotes else ""
+        src = "[calendar %s]" % (day(ev["updated"]) if ev["updated"] > 0 else today)
+        if day(ev["start"]) == today:
+            what = ('"%s" later today' % title) if title else "A meeting later today"
+            summary.append("%s at %s, %s. %s" % (what, clock(ev["start"]), people, src))
+            continue
+        if title:
+            what = '"%s", %s.' % (title, people)
+        elif ev["all_day"]:
+            what = "An all-day event, %s." % people
+        else:
+            what = "A meeting, %s." % people
+        when = day(ev["start"]) if ev["all_day"] else "%s %s" % (day(ev["start"]), clock(ev["start"]))
+        scheduled.append("%s: %s %s" % (when, what, src))
+    return summary, scheduled[::-1]
+
+
+def history_lines(rel, items, src, past, upcoming, cal_ok, now, today, zone, quotes):
+    """Summary lines from the relationship command's own statistics, then the meetings ahead. A
+    line about one item is dated by that item; a count is dated today. No line begins with a
+    label (a program's labeled line would have to be marked unconfirmed) or with a date (that is
+    a dated entry). No subject, no text, and no title unless quotes were asked for."""
+    chan = {"mail": [it for it in items if it["channel"] == "mail"] if src["mail"]["available"] else None,
+            "texts": [it for it in items if it["channel"] == "texts"] if src["texts"]["available"] else None}
+    words = {"mail": ("by mail", "Last mail", "mail"), "texts": ("by text", "Last text", "text")}
+    lines = []
+    firsts = [(chan[c][0]["t"], n, words[c][0], c) for n, c in enumerate(("mail", "texts")) if chan[c]]
+    if past:
+        firsts.append((past[0]["start"], 2, "at a shared meeting", "calendar"))
+    if firsts:
+        t, _, how, label = min(firsts)
+        lines.append("First contact %s, %s. [%s %s]" % (day(t), how, label, day(t)))
+    for c in ("mail", "texts"):
+        if chan[c]:
+            last = chan[c][-1]
+            lines.append("%s %s, from %s. [%s %s]" % (words[c][1], day(last["t"]),
+                         "me" if last["direction"] == "sent" else "them", c, day(last["t"])))
+    if past:
+        lines.append("Last shared meeting %s. [calendar %s]" % (day(past[-1]["start"]), day(past[-1]["start"])))
+    for c in ("mail", "texts"):
+        if chan[c]:
+            st = rel.channel_stats(chan[c])
+            lines.append("So far %s from me and %d from them. [%s %s]" % (count(st["sent"], words[c][2]), st["received"], c, today))
+    if past:
+        lines.append("So far %s. [calendar %s]" % (count(len(past), "shared meeting"), today))
+    spoken = [c for c in ("mail", "texts") if chan[c]]
+    if spoken:
+        started = rel.dynamics(items, None, now, GAP_HOURS * 3600, FOLLOW_UP_MINUTES * 60, zone)["initiation"]
+        if started["owner"] + started["other"]:
+            lines.append("After %d hours or more of silence, I wrote first %s and they wrote first %s. %s"
+                         % (GAP_HOURS, count(started["owner"], "time"), count(started["other"], "time"),
+                            tags(spoken, today)))
+    lasts = [chan[c][-1]["t"] for c in spoken] + ([past[-1]["start"]] if past else [])
+    if lasts:
+        last, quiet = max(lasts), (now - max(lasts)) // DAY
+        if quiet > DRIFT_DAYS:
+            read = [c for c in ("mail", "texts") if chan[c] is not None] + (["calendar"] if cal_ok else [])
+            lines.append("No contact on any channel for %d days, since %s. %s" % (quiet, day(last), tags(read, today)))
+        elif spoken:
+            gaps = rel.dynamics(items, now - YEAR_DAYS * DAY, now, GAP_HOURS * 3600, FOLLOW_UP_MINUTES * 60, zone)["gaps"]
+            if gaps and gaps[0]["days"] >= MIN_GAP_DAYS:
+                lines.append("Longest silence in the past year was %d days, %s to %s. %s"
+                             % (int(gaps[0]["days"]), day(gaps[0]["start"]), day(gaps[0]["end"]), tags(spoken, today)))
+    waiting = unanswered_line([it for it in items if chan[it["channel"]] is not None], past, now)
+    if waiting:
+        lines.append(waiting)
+    later_today, scheduled = upcoming_lines(upcoming, quotes, today)
+    return lines + later_today + scheduled
+
+
+def found_open_lines(person, selves, mail_ok, now, quotes):
+    """What mail says somebody will do, each an Open line marked unconfirmed: what the owner
+    plainly said they will do, as its action, then what the other person did. Their sentence is
+    theirs, so without quotes the line says only that there is one and where; with quotes it is
+    their sentence inside double quotes."""
+    theirs = sorted(e for e in person["emails"] if e not in selves)
+    mine = sorted(selves)
+    if not mail_ok or not theirs or not mine:
+        return []
+    lo = now - FOUND_WINDOW_DAYS * DAY
+    found = []
+    for c in MP.firm_promises_from(mine, theirs, lo, now):
+        found.append((I_WILL, action(plain(c["text"], 200)), c["date"]))
+    for c in MP.firm_promises_from(theirs, mine, lo, now):
+        if quotes:
+            said = plain(c["text"], 200, inner="'")
+            found.append((THEY_WILL, '"%s"' % said if said else "", c["date"]))
+        else:
+            found.append((THEY_WILL, "What they said they will do in their mail of %s." % day(c["date"]), c["date"]))
+    lines, seen = [], set()
+    for who, text, t in found:
+        if not text or (who, text) in seen:
+            continue
+        seen.add((who, text))
+        lines.append("%s%d %s: %s (%s) [mail %s]" % (OPEN_ID, len(lines) + 1, who, text, UNCONFIRMED, day(t)))
+    return lines
+
+
+# ── the owner's WHOM.md files ───────────────────────────────────────────────────────────────────
+def _as_list(v):
+    return v if isinstance(v, list) else ([] if v in (None, "") else [v])
+
+
+def file_for(person):
+    """(state, name, text) for the owner's WHOM.md file about this person: state is "none", "ok",
+    "invalid" (it does not pass the format's lint for a file, or is not about a known person) or
+    "several" (more than one file claims the person; name then lists them). A file is matched by
+    the addresses and numbers in its own front matter; one whose front matter cannot be parsed
+    still counts when the lines above its title name an address. The body is never read to
+    decide whose file it is."""
+    folder = CFG.whom_dir()
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".whom.md") and not n.startswith("."))
+    except OSError:
+        return "none", None, None
+    emails = set(person["emails"])
+    phones = set(MP.phone_key(p) for p in person["phones"]) - {""}
+    hits = []
+    for n in names:
+        path = os.path.join(folder, n)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read(FILE_MAX_BYTES)
+        except OSError:
+            continue
+        try:
+            meta = W.parse(text)["meta"]
+            theirs = (set(str(e).lower() for e in _as_list(meta.get("emails"))) & emails
+                      or set(MP.phone_key(str(p)) for p in _as_list(meta.get("phones"))) & phones)
+        except Exception:
+            # Its front matter cannot be parsed. Look for an address in the lines above the title
+            # only: nothing in the body, and so nothing in a Private section, is read to decide this.
+            head = []
+            for line in text.splitlines()[:60]:
+                if line.startswith("#"):
+                    break
+                head.append(line.lower())
+            theirs = any(e in "\n".join(head) for e in emails)
+        if theirs:
+            hits.append((n, text))
+    if not hits:
+        return "none", None, None
+    if len(hits) > 1:
+        return "several", ", ".join(h[0] for h in hits), None
+    name, text = hits[0]
+    try:
+        good = not W.lint(text, file=True) and W.parse(text)["meta"].get("identity") in W.KNOWN
+    except Exception:
+        good = False
+    return ("ok" if good else "invalid"), name, text
+
+
+def without_quotes(text):
+    """(record, withheld): a record made to say quotes: no. Mutual evidence is cut to its source
+    tags (the format's own step for it); a why: or instead of: line that quotes is dropped; a
+    Mutual statement loses its quote marks and so its match: line, which is the code of the exact
+    statement; and a Who, History or Open line that holds a double quote is left out, never
+    rewritten: removing the marks would present somebody's words as the owner's."""
+    record = W.parse(text)
+    withheld = 0
+    if record["title"] and '"' in record["title"]:
+        record["title"] = " ".join(record["title"].replace('"', "").split())
+    for name in (S_WHO, S_HISTORY, S_OPEN):
+        items = record["sections"].get(name)
+        if not items:
+            continue
+        keep = [i for i in items if '"' not in i["line"] and not any('"' in s for s in i["sub"])]
+        withheld += len(items) - len(keep)
+        if keep:
+            record["sections"][name] = keep
+        else:
+            del record["sections"][name]
+    for entry in record["sections"].get(S_MUTUAL, []):
+        restated = '"' in entry["line"]
+        if restated:
+            entry["line"] = " ".join(entry["line"].replace('"', "").split())
+        subs = []
+        for sub in entry["sub"]:
+            key, sep, value = sub.partition(":")
+            key = key.strip().lower()
+            if sep and (key in ("mine", "theirs") or (key in EVIDENCE and '"' in value)):
+                sub = "%s: %s" % (key, " ".join("[%s %s]" % found for found in W.TAG.findall(value)))
+            elif sep and key == "match" and restated:
+                continue
+            elif '"' in sub:
+                continue
+            subs.append(sub)
+        entry["sub"] = subs
+    record["meta"]["quotes"] = NO
+    return W.render(record), withheld
+
+
+def slug_of(name, identity_id):
+    s = re.sub(r"[\W_]+", "-", (name or "").lower(), flags=re.UNICODE).strip("-")[:80]
+    return s or "person-%s" % identity_id
+
+
+def save(folder, name, text):
+    """Write one WHOM.md file: a temporary file beside it, then a rename over it. Mode 600."""
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".whom-", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, os.path.join(folder, name))
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+# ── the record ──────────────────────────────────────────────────────────────────────────────────
+def non_answer(owner, today, identity, query, candidates, purpose):
+    """The record for nobody, or for more than one person: front matter, a title, the format's
+    one-line note, and no section."""
+    meta = {"whom": W.VERSION, "owner": owner, "as_of": today, "identity": identity, "quotes": NO}
+    if plain(query, 200):
+        meta["query"] = plain(query, 200)
+    if candidates:
+        meta["candidates"] = candidates
+    if purpose:
+        meta["purpose"] = purpose
+    return W.render({"meta": meta, "title": TITLE_AMBIGUOUS if candidates else TITLE_UNKNOWN,
+                     "sections": {}, "notes": [NOTE_AMBIGUOUS if candidates else NOTE_UNKNOWN]})
+
+
+def fresh_record(person, owner, book, today, quotes, purpose, sections):
+    meta = {"whom": W.VERSION, "owner": owner, "as_of": today,
+            "identity": "probable" if person.get("matched_by") == "name" else "confirmed",
+            "quotes": YES if quotes else NO}
+    name = plain(person["name"], 120) or (person["emails"] or person["phones"] or ["(no name)"])[0]
+    meta["name"] = name
+    if person["emails"]:
+        meta["emails"] = list(person["emails"])
+    if person["phones"]:
+        meta["phones"] = [str(p) for p in person["phones"]]
+    if book["org"]:
+        meta["org"] = book["org"]
+    if book["title"]:
+        meta["title"] = book["title"]
+    if purpose:
+        meta["purpose"] = purpose
+    return W.render({"meta": meta, "title": name, "notes": [],
+                     "sections": dict((k, [item(l) for l in v]) for k, v in sections.items() if v)})
+
+
+def fail(code, error, hint=""):
+    """Print the mesh error envelope and return its exit code (this tool's table: a refused save
+    is FORBIDDEN, which the shared table of the read-only commands does not need)."""
+    MP.emit(MP.error_envelope(code, error, hint))
+    return EXIT.get(code, 1)
+
+
+def main(argv):
+    query, opts, wants_help = parse_argv(argv)
+    if wants_help:
+        print(USAGE)
+        return EXIT["OK"]
+    max_chars = None
+    if opts["max-chars"] is not None:
+        raw = str(opts["max-chars"]).strip()
+        max_chars = int(raw) if raw.isdigit() else 0
+        if max_chars < 1:
+            raise MP.MeshError("USAGE", "--max-chars must be a positive whole number; got %r" % opts["max-chars"], HINT)
+    if not query:
+        raise MP.MeshError("USAGE", "no person given", HINT)
+    quotes = bool(opts["quotes"])
+    purpose = plain(opts["purpose"], 120)
+
+    if not os.path.exists(MP.mesh_path()):
+        raise MP.MeshError("NOTFOUND", "no mesh store yet", "run exo-mesh-resolve")
+    try:
+        identities = MP.load_identities()
+    except MP.MeshError:
+        raise MP.MeshError("NOTFOUND", "the mesh store has no identity table", "run exo-mesh-resolve")
+
+    now = int(time.time())
+    today = day(now)
+    selves = set(e.lower() for e in CFG.self_emails())
+    sources = {"mesh": {"available": True}, "mail": {"available": None}, "texts": {"available": None},
+               "calendar": {"available": None}, "contacts": {"available": None}}
+
+    person, candidates = None, None
+    try:
+        person = MP.resolve_person(query, identities)
+    except MP.MeshError as e:
+        if e.code == "AMBIGUOUS":
+            candidates = ["%s <%s>" % (plain(c["name"], 120) or "(no name)", (c["emails"] or c["phones"] or ["?"])[0])
+                          for c in e.extra.get("candidates", [])]
+        elif e.code != "NOTFOUND":
+            raise
+
+    file_state, saved = "none", False
+    if person is None:
+        book = address_book(set(), set(), selves)
+        view = non_answer(owner_name(selves, book["owner"]), today,
+                          "ambiguous" if candidates else "unknown", query, candidates, purpose)
+        if opts["save"]:
+            warn("nothing saved: the person is %s" % ("ambiguous" if candidates else "not known"))
+        summary = "%s: %s" % (plain(query, 60), "%d people match" % len(candidates) if candidates else "nobody matches")
+    else:
+        rel = relationship_module()
+        zone = MP.Zone(None)
+        book = address_book(set(person["emails"]), set(MP.phone_key(p) for p in person["phones"]) - {""}, selves)
+        tl = MP.load_timeline(person, ("mail", "texts"))
+        items = [it for it in tl["items"] if it["t"] <= now]
+        cal_ok, past, upcoming = calendar_events(person["emails"], now)
+        for c in ("mail", "texts"):
+            sources[c]["available"] = bool(tl["sources"][c]["available"])
+        sources["calendar"]["available"], sources["contacts"]["available"] = cal_ok, book["available"]
+        if not (sources["mail"]["available"] or sources["texts"]["available"]):
+            warn("neither mail nor texts could be read; the record states only what the other stores hold")
+        owner = owner_name(selves, book["owner"])
+        sections = {S_WHO: who_lines(book),
+                    S_HISTORY: history_lines(rel, items, tl["sources"], past, upcoming, cal_ok, now, today, zone, quotes),
+                    S_OPEN: found_open_lines(person, selves, sources["mail"]["available"], now, quotes)}
+        fresh = fresh_record(person, owner, book, today, quotes, purpose, sections)
+        # What a save writes carries no purpose: a purpose belongs to one request, not to the file.
+        fresh_to_keep = fresh_record(person, owner, book, today, quotes, None, sections) if purpose else fresh
+
+        file_state, file_name, file_text = file_for(person)
+        if file_state == "invalid":
+            warn("the WHOM.md file %s does not pass lint; it is not served and will not be overwritten" % file_name)
+        elif file_state == "several":
+            warn("more than one WHOM.md file names this person (%s); none is served" % file_name)
+        # `keep` is the file as the owner keeps it (their private sections, keys and notes where
+        # they wrote them); `view` is what may be handed on: the four sections alone.
+        keep, view = fresh_to_keep, fresh
+        if file_state == "ok":
+            keep = W.merge(file_text, fresh_to_keep)
+            view = W.serve(W.merge(file_text, fresh))
+            if W.lint(keep, file=True) or W.lint(view):
+                # The refresh of a conforming file with a conforming fresh record should conform;
+                # if it somehow does not, the owner still gets an answer and the file is left alone.
+                warn("the WHOM.md file %s could not be refreshed cleanly; it is not served" % file_name)
+                file_state, keep, view = "invalid", fresh_to_keep, fresh
+
+        if opts["save"]:
+            if file_state == "invalid":
+                return fail("FORBIDDEN", "the WHOM.md file %s does not pass lint; --save will not overwrite it" % file_name,
+                            "fix the file (the format's lint names what is wrong) or move it aside, then save again")
+            if file_state == "several":
+                return fail("AMBIGUOUS", "more than one WHOM.md file names this person: %s" % file_name,
+                            "keep one of them, then save again")
+            if W.lint(keep, file=True):
+                return fail("API", "the file to save does not pass lint; nothing was written",
+                            "this is a defect in the tool; run it without --save and check what it prints")
+            target = file_name if file_state == "ok" else None
+            if target is None:
+                folder, base, n = CFG.whom_dir(), slug_of(person["name"], person["identity_id"]), 1
+                target = "%s.whom.md" % base
+                while os.path.exists(os.path.join(folder, target)):
+                    n += 1
+                    target = "%s-%d.whom.md" % (base, n)
+            try:
+                save(CFG.whom_dir(), target, keep)
+            except OSError as e:
+                return fail("FORBIDDEN", "the WHOM.md file could not be written: %s" % (e.strerror or "write failed"),
+                            "check that the WHOM.md directory can be written to")
+            saved = True
+            warn("saved %s" % target)
+
+        if not quotes and '"' in W.body(view):
+            view, withheld = without_quotes(view)
+            if withheld:
+                warn("%s of the WHOM.md file %s quote somebody and are withheld from this record (quotes: no); "
+                     "ask with --quotes to see them" % (count(withheld, "line"), file_name))
+        parsed = W.parse(view)
+        summary = "%s: %s" % (parsed["meta"].get("name"), ", ".join(
+            "%d %s" % (len(parsed["sections"].get(s, [])), s.lower()) for s in W.SECTIONS if parsed["sections"].get(s)) or "no sections")
+
+    if max_chars:
+        view = W.trim(view, max_chars)
+    problems = W.lint(view)
+    if problems:
+        return fail("API", "the record produced does not conform (%d finding(s)): %s" % (len(problems), problems[0][:160]),
+                    "this is a defect in the tool; the record was not printed")
+    if opts["json"]:
+        meta = W.parse(view)["meta"]
+        return MP.emit({"ok": True,
+                        "person": {"identity_id": person["identity_id"], "name": person["name"]} if person else None,
+                        "data": {"record": view, "json": W.to_json(view), "file": file_state, "saved": saved},
+                        "sources": sources, "summary": summary,
+                        "content_trust": MP.UNTRUSTED if meta.get("quotes") == YES else "derived"})
+    sys.stdout.write(view)
+    return EXIT["OK"]
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except MP.MeshError as e:
+        env = e.envelope()
+        env.pop("path", None)
+        MP.emit(env)
+        sys.exit(EXIT.get(e.code, 1))
+    except Exception as e:          # never a traceback: it would print the paths of this install
+        if CFG.get("EXO_MAIL_DEBUG"):
+            raise
+        MP.emit(MP.error_envelope("API", "internal error: %s" % type(e).__name__,
+                                  "set EXO_MAIL_DEBUG=1 to see the traceback"))
+        sys.exit(EXIT["API"])

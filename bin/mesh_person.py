@@ -59,7 +59,7 @@ __all__ = [
     "query_tier", "load_identities", "resolve_person",
     "mesh_path", "snapshot_path", "mail_path", "Zone", "parse_duration", "parse_day",
     "resolve_window", "in_window", "load_timeline", "fetch_mail_details", "iso_day", "utc_day",
-    "bedrock_index", "promise_in", "promises_to", "ro_connect",
+    "bedrock_index", "promise_in", "promises_to", "firm_promise_in", "firm_promises_from", "ro_connect",
 ]
 
 EXIT = {"OK": 0, "USAGE": 1, "NOTFOUND": 2, "AMBIGUOUS": 8}
@@ -611,12 +611,8 @@ _PROMISE_SKIP = ("can you", "could you", "would you", "will you", "do you", "are
                  "re:", "fwd:", "http", "when ")
 
 
-def promise_in(text):
-    """The first sentence of one message that promises something, or None: quoted lines and the
-    trailing "On ... wrote:" header removed, a sentence of 12 to 150 characters that is not a
-    question or a request and matches the first-person future pattern. This is the whole rule;
-    it is never told who the message is to or from, so it cannot be steered by which channel or
-    direction called it."""
+def _promise_sentences(text):
+    """Every sentence of one message the promise rule accepts, in the order written."""
     txt = _PROMISE_QUOTE_LINE.sub("", text or "")
     txt = _PROMISE_WROTE_TAIL.sub("", txt)
     for sent in re.split(r"(?<=[.!?])\s+|\n", txt):
@@ -625,17 +621,28 @@ def promise_in(text):
         if "?" in sent or sl.startswith(_PROMISE_SKIP):
             continue
         if 12 < len(sent) < 150 and _PROMISE_RX.search(sent):
-            return sent
+            yield sent
+
+
+def promise_in(text):
+    """The first sentence of one message that promises something, or None: quoted lines and the
+    trailing "On ... wrote:" header removed, a sentence of 12 to 150 characters that is not a
+    question or a request and matches the first-person future pattern. This is the whole rule;
+    it is never told who the message is to or from, so it cannot be steered by which channel or
+    direction called it."""
+    for sent in _promise_sentences(text):
+        return sent
     return None
 
 
-def promises_to(emails, selves, lo, hi):
-    """[{text, date}], newest message first: the first promise_in() of each of the owner's sent
-    messages to any of `emails`, sent between epoch seconds `lo` and `hi` inclusive, over the 20
-    newest such messages, at most three kept. `selves` are the owner's own addresses -- the
-    messages read are FROM one of them TO one of `emails`. Read-only: one notmuch `show`."""
-    tos = [e for e in (emails or []) if e]
-    frm = [s for s in (selves or []) if s]
+def _first_per_message(senders, recipients, lo, hi, pick, above_quotes=False):
+    """[{text, date}], newest message first: pick(body) of each message FROM one of `senders` TO
+    one of `recipients`, sent between epoch seconds `lo` and `hi` inclusive, over the 20 newest
+    such messages, at most three kept. With above_quotes the body is first cut at its quoted
+    history, so a reply that quotes somebody's sentence is not read as saying it. Read-only: one
+    notmuch `show`."""
+    tos = [e for e in (recipients or []) if e]
+    frm = [s for s in (senders or []) if s]
     if not tos or not frm:
         return []
     fq = " or ".join("from:%s" % _nm_quote(s) for s in frm)
@@ -662,12 +669,69 @@ def promises_to(emails, selves, lo, hi):
     dated.sort(key=lambda x: -x[0])
     found = []
     for t, m in dated[:20]:
-        sent = promise_in(_plain_body(m.get("body")))
+        body = _plain_body(m.get("body"))
+        sent = pick(strip_quoted(body) if above_quotes else body)
         if sent:
             found.append({"text": sent, "date": t})
         if len(found) >= 3:
             break
     return found
+
+
+def promises_to(emails, selves, lo, hi):
+    """[{text, date}], newest message first: the first promise_in() of each of the owner's sent
+    messages to any of `emails`, sent between epoch seconds `lo` and `hi` inclusive, over the 20
+    newest such messages, at most three kept. `selves` are the owner's own addresses -- the
+    messages read are FROM one of them TO one of `emails`. Read-only: one notmuch `show`."""
+    return _first_per_message(selves, emails, lo, hi, promise_in)
+
+
+# ----------------------------------------------------------------------------- firm promises
+# The WHOM.md format's definition of an Open line (https://github.com/AaronRoeF/whom, SPEC.md
+# section 6.1): a specific thing one person said, explicitly and unequivocally, that they will
+# do -- said by the person who will do it, a specific action, no hedge and no condition. So a
+# sentence the promise rule accepts is still not a firm promise when it hedges ("I'll try to",
+# "probably", "hopefully"), sets a condition ("if legal signs off", "once the board approves", "at
+# some point"), negates ("I will not be able to"), wishes ("it would be great to"), or is a
+# request dressed as a promise ("I'll need you to"). Such a sentence is not recorded at all. The
+# filter only ever removes: everything firm_promise_in accepts, the promise rule accepts too, once
+# a typographic apostrophe is read as a plain one. Lower-case "may" is the modal; "May" is left
+# alone, since a month is not a hedge.
+_HEDGE_RX = re.compile(
+    r"\b(?:try|trying|attempt|attempting)\b"
+    r"|\b(?:might|maybe|perhaps|possibly|probably|presumably|hopefully|ideally|likely|potentially|tentatively)\b"
+    r"|\b(?:should|could|would|wish|hope|hopes|hoping|guess|suppose|doubt)\b"
+    r"|\b(?:if|unless|once|whenever|sometime|someday|eventually)\b"
+    r"|\bsome time\b|\bone day\b|\bat some point\b|\bas long as\b|\bprovided that\b|\bassuming\b|\bdepend(?:s|ing)?\b"
+    r"|\bwhen (?:i|we) (?:can|get|have|find)\b|\bwhen possible\b|\btime permitting\b"
+    r"|\b(?:plan|plans|planning|aim|aims|aiming|intend|intends|intending|mean|meaning|want|wants|wanting|like|love) to\b"
+    r"|\bsee what (?:i|we) can\b|\bsee (?:if|whether)\b|\bno promises\b|\bnot sure\b|\bnot certain\b"
+    r"|\b(?:i|we)(?:'ll| will| am|'m| are|'re)? (?:not|never)\b|\bwon't\b|\bcan't\b|\bcannot\b|\bunable\b"
+    r"|\bneed(?:s|ed)? (?:to|you|him|her|them|someone|somebody)\b", re.I)
+_MODAL_MAY_RX = re.compile(r"\bmay\b")
+_APOSTROPHES = {0x2019: "'", 0x2018: "'", 0x02BC: "'"}
+
+
+def firm_promise_in(text):
+    """The first sentence of one message in which its writer plainly says they will do a specific
+    thing, or None: a sentence promise_in's rule accepts that carries no hedge, condition,
+    negation, wish or request. Typographic apostrophes are read as plain ones first ("I\u2019ll"
+    is "I'll"), and the sentence is returned that way. A hedged sentence does not hide a plain one
+    written after it."""
+    for sent in _promise_sentences((text or "").translate(_APOSTROPHES)):
+        if not (_HEDGE_RX.search(sent) or _MODAL_MAY_RX.search(sent)):
+            return sent
+    return None
+
+
+def firm_promises_from(senders, recipients, lo, hi):
+    """[{text, date}], newest message first: the first firm_promise_in() of each message FROM one
+    of `senders` TO one of `recipients`, over the same window, the same 20 newest messages and the
+    same cap of three as promises_to, each body cut at its quoted history first. It reads one
+    direction: called with the owner's addresses as senders it finds what the owner said they will
+    do, and with the other person's what they said they will. A sentence from anyone but the owner
+    is that person's words, and a caller that shows it must treat it as untrusted."""
+    return _first_per_message(senders, recipients, lo, hi, firm_promise_in, above_quotes=True)
 
 
 def fetch_mail_details(items):

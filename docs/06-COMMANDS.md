@@ -125,6 +125,57 @@ exo-mesh prep g:work:abc123
 exo-mesh prep g:work:abc123 --touchpoints 5
 ```
 
+### You want who someone is to you in one record — `exo-mesh-whom`
+One person as a WHOM.md record, the open format at https://github.com/AaronRoeF/whom: one
+Markdown document with up to four sections and a source and a date on every line, small
+enough for any prompt and plain enough to correct by hand.
+
+- **Who** — who they are to you: the lines of your own WHOM.md file about them, or, with no
+  file, at most one `Role:` line from your address book.
+- **History** — summary lines from the same statistics as `exo-mesh relationship` (first and
+  last contact per channel, the totals, who writes first after a silence, the longest
+  silence or the drift, your unanswered last message), then up to five meetings after today
+  as scheduled entries. No subject line, no message text, no meeting title unless
+  `--quotes`, and no suggestion.
+- **Open** — what one of you said you will do. Your file's lines, plus plain first-person
+  promises found in your mail in either direction, each marked `(unconfirmed)`: something to
+  check. A hedged or conditional sentence ("I'll try to", "if legal signs off") is never
+  one, and nor is a message nobody has answered. A promise you have filed in History as
+  `Kept:`, `They kept:`, `Dropped:` or `They dropped:` is not found again.
+- **Mutual** — what you both said, only as your file holds it. It is never inferred.
+
+The person is an exact address, a phone number or a full name, resolved as `conversation`
+and `relationship` resolve it. An exact address or number answers `identity: confirmed`, a
+name `identity: probable`. Someone it does not know is an `identity: unknown` record, and a
+name two people share an `identity: ambiguous` record listing both: an answer, exit 0,
+never a guess.
+
+```bash
+exo-mesh-whom jordan@acme.example
+exo-mesh-whom "Jordan Rivera" --max-chars 1200 --purpose "reply to the venue note"
+exo-mesh-whom jordan@acme.example --quotes --json
+exo-mesh-whom jordan@acme.example --save
+exo-mesh whom jordan@acme.example              # the same, through the front door
+```
+
+`--max-chars N` cuts the record to N characters in the format's own order and names in
+`omitted` every section it dropped; there is no limit by default. `--quotes` sets
+`quotes: yes` and allows meeting titles and the other person's own sentences, inside double
+quotes; without it the record holds none of their words. `--purpose TEXT` is stated in the
+record. `--json` prints the mesh envelope with the record and its JSON view.
+
+`--save` keeps one `<name>.whom.md` per person in the WHOM.md directory (`EXO_MAIL_WHOM`;
+default `whom/` inside the store), written by a temporary file and a rename. That file is
+yours: edit it, confirm a line by removing `unconfirmed`, mark an Open line `done` or
+`dropped`, add a `## Private` section. A later run, and a later `--save`, refreshes only
+what the format says a program owns — the front matter, History's summary lines and
+scheduled entries, the unconfirmed lines — files a line you marked `done` or `dropped` in
+History, and leaves everything else exactly as you wrote it. The file is matched to the
+person by the addresses in its front matter, never by its name. Your Private section and
+anything else of your own are never printed, never read, never changed. A file that does
+not pass the format's lint is not used, and `--save` will not overwrite it. Nothing else
+in the command writes.
+
 ### You want to find out you are losing someone while you can still do something — `exo-mail contact drift`
 Two-way relationships gone quiet across *every* channel, not the email-shaped shadow of
 it. No false alarm about the person you saw on Tuesday, and no silence about the one you
@@ -195,21 +246,26 @@ Per-store breakdown, so you delete the right thing.
 ## When an agent should stop guessing about your life
 
 ### Your agent knows nothing about your relationships — `exo-mail mcp`
-Speaks the Model Context Protocol on stdio, exposing thirteen tools: eleven that only
+Speaks the Model Context Protocol on stdio, exposing fourteen tools: twelve that only
 read (search, conversation, relationship, semantic, box, thread, contact, calendar, day,
-since, prep) and two that leave something behind (tag, reply_draft — local tags and a
+since, prep, whom) and two that leave something behind (tag, reply_draft — local tags and a
 Gmail draft, never a sent message). Point any MCP client at it and every agent, skill
 and draft you build reasons over the whole relationship instead of one inbox's fragment
 — from a file on your disk, under a retention policy you wrote yourself.
 
 ```bash
 exo-mail mcp
-exo-mail mcp --read-only    # only the eleven that read
+exo-mail mcp --read-only    # only the twelve that read
 ```
 
 `--read-only` is for an agent that should look and never touch: the two tools that write
 are not listed, and a call to either is refused. A call the server cannot make sense of
 is an error for that call alone; the server keeps running.
+
+`whom` answers with the WHOM.md record itself as its text
+(https://github.com/AaronRoeF/whom), cut to 8000 characters unless the call gives
+`max_chars` (`EXO_MAIL_MCP_WHOM_MAX_CHARS` changes the default), without quotes unless the
+call gives `quotes: true`. It never saves.
 
 ### An agent needs to decide whether calling this is worth it — `exo-mail skill`
 The capability surface as JSON: what this particular install can actually do.
