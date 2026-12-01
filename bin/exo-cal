@@ -199,10 +199,18 @@ def main():
     if cmd == "pull-apple": return pull_apple()
     if cmd == "pull-all":
         pull_apple()
+        # EXO_MAIL_SYNC_RETIRED (the same list the mail sync honours): an account whose remote
+        # is gone keeps its local events and is never pulled. And one account's failure must
+        # not stop the next: a dead work token used to raise before personal was ever tried.
+        retired = [a.strip() for a in os.environ.get("EXO_MAIL_SYNC_RETIRED", "").split(",") if a.strip()]
+        rc = 0
         for acct in ("work", "personal"):
-            if os.path.exists(TOKEN(acct)): pull_google(acct)
-            else: print("[%s] skipped (no token)" % acct)
-        return 0
+            if acct in retired: print("[%s] skipped (retired)" % acct); continue
+            if not os.path.exists(TOKEN(acct)): print("[%s] skipped (no token)" % acct); continue
+            try: pull_google(acct)
+            except Exception as e:
+                print("[%s] pull failed: %s" % (acct, e)); rc = 1
+        return rc
     if cmd == "stats": return stats()
     print(DOC); return 1
 

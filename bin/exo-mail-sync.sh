@@ -53,8 +53,11 @@ step(){  # step <label> <cmd...> — a failed step logs and never aborts the syn
 
 echo "=== $(date '+%F %T') sync start ===" >>"$LOG"
 
+# EXO_MAIL_SYNC_RETIRED (comma list, config.env): accounts whose remote is gone. Their local
+# mail stays searchable; only the pull stops, so a dead OAuth client can't fail every run.
 IFS=',' read -r -a ACCTS <<< "$EXO_MAIL_ACCOUNTS"
 for acct in "${ACCTS[@]}"; do
+  case ",${EXO_MAIL_SYNC_RETIRED:-}," in *",$acct,"*) continue ;; esac
   [ -d "$EXO_MAIL_ROOT/$acct" ] && run "$acct"
 done
 "$NOTMUCH" new >>"$LOG" 2>&1

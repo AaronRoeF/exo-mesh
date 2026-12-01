@@ -4,6 +4,10 @@ Releases of exo-mesh. Each entry names the source commit it was exported from.
 
 ---
 
+## [2026-11-30] — v0.6.2 — sync: an account listed in EXO_MAIL_SYNC_RETIRED is skipped by the mail and calendar pulls and keeps its local mail and events; one account's failed calendar pull no longer stops the next
+- Source commit: 231d922
+
+
 ## [2026-11-30] — v0.6.1 — whom: the WHOM.md reader at d6880ab (a header value with a comma, colon or bracket is quoted; leading blank lines and a byte-order mark are skipped; a known person's record holds no stray text)
 - Source commit: 0fc9864
 
