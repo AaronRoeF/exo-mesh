@@ -90,7 +90,9 @@ def _inline_list(text):
 
 def _split(text):
     """Return (front-matter lines, body lines). Raises WhomError if there is no front matter."""
-    lines = text.replace("\r\n", "\n").split("\n")
+    lines = text.lstrip("\ufeff").replace("\r\n", "\n").split("\n")
+    while lines and not lines[0].strip():
+        lines.pop(0)  # blank lines before the front matter are skipped (SPEC section 2)
     if not lines or lines[0].strip() != "---":
         raise WhomError("a WHOM.md document starts with a front-matter block between --- lines")
     for i in range(1, len(lines)):
@@ -325,6 +327,8 @@ def lint(text, file=False):
         if record["sections"]:
             say("a record for an unknown or ambiguous person has no sections")
 
+    if not file and meta.get("identity") in KNOWN and record["notes"]:
+        say("a record for a known person holds no text outside its sections")
     if not file:
         for name in record["private"]:
             say("`## %s` is not one of %s. Private sections belong in the file and are removed before a record "
@@ -475,8 +479,9 @@ def _meta_line(key, value):
         value = "true" if value else "false"
     elif isinstance(value, list):
         value = "[" + ", ".join('"%s"' % v if re.search(r"[,<>\[\]:]|^\+|^@", v) else v for v in value) + "]"
-    elif isinstance(value, str) and _scalar(value) != value:
-        # A string that would read back as something else (digits, true, a quoted string) is quoted.
+    elif isinstance(value, str) and (_scalar(value) != value or re.search(r"[,:\[\]]", value)):
+        # Quoted: a string that would read back as something else (digits, true, a quoted string),
+        # and one that holds a comma, a colon or a bracket (SPEC section 3).
         value = '"%s"' % value
     return "%s: %s" % (key, value)
 
