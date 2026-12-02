@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # The real check. exo-mesh is a macOS project, so the documented install and the
+  # smoke test run here. The runner has no mailbox, so the smoke test's store checks
+  # skip loudly; its portability, CLI-contract, safety and docs checks all run.
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.14" # the version docs/00-INSTALL.md says this is tested on
+      - name: notmuch (docs/00-INSTALL.md step 1)
+        run: brew install notmuch
+      - name: venv and dependencies (docs/00-INSTALL.md step 2)
+        run: |
+          python3 -m venv venv
+          CFLAGS="-I$(brew --prefix notmuch)/include" LDFLAGS="-L$(brew --prefix notmuch)/lib" \
+            ./venv/bin/pip install --quiet -r requirements.txt
+          ./venv/bin/python -c "import notmuch2, lieer, sqlite_vec, email_reply_parser"
+      - name: every tool parses
+        run: PYTHON=./venv/bin/python bash .github/syntax-check.sh
+      - name: publish checks (the gate's pattern classes, no personal values)
+        run: |
+          bash tests/publish-checks.sh --self-test
+          bash tests/publish-checks.sh --root .
+      - name: smoke test (read-only; skips what a runner cannot have)
+        run: bash tests/smoke.sh
+
+  # Cheap second opinion on Linux: nothing here needs notmuch or a mailbox.
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.14"
+      - name: every tool parses
+        run: bash .github/syntax-check.sh
+      - name: publish checks
+        run: |
+          bash tests/publish-checks.sh --self-test
+          bash tests/publish-checks.sh --root .
