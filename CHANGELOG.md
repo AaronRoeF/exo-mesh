@@ -4,6 +4,10 @@ Releases of exo-mesh. Each entry names the source commit it was exported from.
 
 ---
 
+## [2026-12-01] — v0.6.3 — Security: private notes in a WHOM.md file under a slightly wrong heading (### Private, " ## Private", ##Private, # Private) were served by exo-mesh-whom and the whom MCP tool as part of the section above them, so any program or agent that called whom may already have received them. The bundled WHOM reader is now format 0.2, which withholds them. A file that fails 0.2's stricter lint, or that names another owner, is not used and --save refuses it; python3 bin/whom_md.py lint --file <file> says why. The first save marks a file whom: 0.2, adds since, and logs each address it adds.
+- Source commit: 5e2e033
+
+
 ## [2026-11-30] — v0.6.2 — sync: an account listed in EXO_MAIL_SYNC_RETIRED is skipped by the mail and calendar pulls and keeps its local mail and events; one account's failed calendar pull no longer stops the next
 - Source commit: 231d922
 

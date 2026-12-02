@@ -66,8 +66,17 @@ that owns it rebuilds it.
 One exception, and it is not derived: `whom/`, your WHOM.md files
 (https://github.com/AaronRoeF/whom), one per person. Only `exo-mesh-whom --save` writes
 there, one file at a time, by a temporary file and a rename; it never overwrites a file
-that does not pass the format's lint, and it leaves every line you wrote, and your
-`## Private` section, exactly as they were. Nothing rebuilds these files: back them up.
+that does not pass the format's lint or that names another owner, and it leaves every
+line you wrote below the front matter, and your `## Private` section, exactly as they
+were. In the front matter it rewrites `as_of`, marks the file `whom: 0.2`, adds `since`
+once, and adds an address, a number, an organisation or a role the file lacks, logging
+each of those in History; it replaces and removes no value you hold. Private notes under
+a Markdown heading that names Private are not served, also when that heading is not
+written exactly (`### Private`): the reader withholds them and the file is not used until
+it is fixed. A line that is not a Markdown heading (`<h2>Private</h2>`, `> ## Private`,
+`\## Private`) is not seen as one, and notes under it are served with the section above:
+write the heading as `## Private`.
+Nothing rebuilds these files: back them up.
 `EXO_MAIL_WHOM` moves the directory. The MCP tool `whom` never writes.
 
 ### notmuch tags — local, reversible, namespaced

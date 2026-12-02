@@ -170,11 +170,24 @@ yours: edit it, confirm a line by removing `unconfirmed`, mark an Open line `don
 `dropped`, add a `## Private` section. A later run, and a later `--save`, refreshes only
 what the format says a program owns — the front matter, History's summary lines and
 scheduled entries, the unconfirmed lines — files a line you marked `done` or `dropped` in
-History, and leaves everything else exactly as you wrote it. The file is matched to the
+History, and leaves everything else exactly as you wrote it. In the front matter it never
+replaces or removes a value you hold: it adds an address, a number, an organisation or a
+role the file lacks, and writes each addition in History as a dated entry (format 0.2;
+list a key under `pinned` and only you change it). A value you delete comes back on the
+next refresh while the mesh still holds it, unless its key is pinned
+(`pinned: [emails, phones, org]`); that lasts until exo-mesh keeps the values it last
+wrote. The file is matched to the
 person by the addresses in its front matter, never by its name. Your Private section and
-anything else of your own are never printed, never read, never changed. A file that does
-not pass the format's lint is not used, and `--save` will not overwrite it. Nothing else
-in the command writes.
+anything else of your own are never printed, never read, never changed. Write that heading
+exactly, `## Private`: the notes under a heading that only resembles it (`### Private`,
+`##Private`, `# Private`) are still withheld, and the file is not used until the heading is
+corrected. A file that does not pass the format's lint, or whose `owner` is not you, is
+not used, and `--save` will not overwrite it; stderr says which file. For the reason, run
+`python3 bin/whom_md.py lint --file <file>`. Format 0.2's lint is stricter than 0.1's, so
+a file that was accepted before (one with a `### Notes` heading under History, say) can
+be set aside until it is fixed. Set `EXO_MAIL_OWNER`: a file whose owner differs from
+yours is refused, and without the setting an address book that cannot be read can change
+the owner's name for a run. Nothing else in the command writes.
 
 ### You want to find out you are losing someone while you can still do something — `exo-mail contact drift`
 Two-way relationships gone quiet across *every* channel, not the email-shaped shadow of

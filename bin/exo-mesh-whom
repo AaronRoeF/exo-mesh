@@ -5,7 +5,7 @@
   exo-mesh-whom <person> [--max-chars N] [--quotes] [--purpose TEXT] [--json] [--save]
   exo-mesh whom <person> ...                      (the same, through the front door)
 
-WHOM.md (https://github.com/AaronRoeF/whom, version 0.1) is one Markdown document about one
+WHOM.md (https://github.com/AaronRoeF/whom, version 0.2) is one Markdown document about one
 person, from its owner's point of view, as of one day: front matter and up to four sections,
 every claim ending in a source and a date. This prints that record for one person, built from
 what the mesh already holds:
@@ -477,8 +477,9 @@ def file_for(person):
             continue
         try:
             meta = W.parse(text)["meta"]
-            theirs = (set(str(e).lower() for e in _as_list(meta.get("emails"))) & emails
-                      or set(MP.phone_key(str(p)) for p in _as_list(meta.get("phones"))) & phones)
+            # An item may end with a label, `(work)`: the label is not part of the value.
+            theirs = (set(W.split_label(str(e))[0].lower() for e in _as_list(meta.get("emails"))) & emails
+                      or set(MP.phone_key(W.split_label(str(p))[0]) for p in _as_list(meta.get("phones"))) & phones)
         except Exception:
             # Its front matter cannot be parsed. Look for an address in the lines above the title
             # only: nothing in the body, and so nothing in a Private section, is read to decide this.
@@ -502,6 +503,16 @@ def file_for(person):
     return ("ok" if good else "invalid"), name, text
 
 
+def quoted(text):
+    """Whether the text holds a double quotation mark, straight or curly: the format counts both."""
+    return any(mark in text for mark in W.QUOTE_MARKS)
+
+
+def unquoted(text):
+    """The text without its double quotation marks, straight or curly, on one line."""
+    return " ".join(re.sub("[%s]" % re.escape(W.QUOTE_MARKS), "", text).split())
+
+
 def without_quotes(text):
     """(record, withheld): a record made to say quotes: no. Mutual evidence is cut to its source
     tags (the format's own step for it); a why: or instead of: line that quotes is dropped; a
@@ -510,31 +521,31 @@ def without_quotes(text):
     rewritten: removing the marks would present somebody's words as the owner's."""
     record = W.parse(text)
     withheld = 0
-    if record["title"] and '"' in record["title"]:
-        record["title"] = " ".join(record["title"].replace('"', "").split())
+    if record["title"] and quoted(record["title"]):
+        record["title"] = unquoted(record["title"])
     for name in (S_WHO, S_HISTORY, S_OPEN):
         items = record["sections"].get(name)
         if not items:
             continue
-        keep = [i for i in items if '"' not in i["line"] and not any('"' in s for s in i["sub"])]
+        keep = [i for i in items if not quoted(i["line"]) and not any(quoted(s) for s in i["sub"])]
         withheld += len(items) - len(keep)
         if keep:
             record["sections"][name] = keep
         else:
             del record["sections"][name]
     for entry in record["sections"].get(S_MUTUAL, []):
-        restated = '"' in entry["line"]
+        restated = quoted(entry["line"])
         if restated:
-            entry["line"] = " ".join(entry["line"].replace('"', "").split())
+            entry["line"] = unquoted(entry["line"])
         subs = []
         for sub in entry["sub"]:
             key, sep, value = sub.partition(":")
             key = key.strip().lower()
-            if sep and (key in ("mine", "theirs") or (key in EVIDENCE and '"' in value)):
+            if sep and (key in ("mine", "theirs") or (key in EVIDENCE and quoted(value))):
                 sub = "%s: %s" % (key, " ".join("[%s %s]" % found for found in W.TAG.findall(value)))
             elif sep and key == "match" and restated:
                 continue
-            elif '"' in sub:
+            elif quoted(sub):
                 continue
             subs.append(sub)
         entry["sub"] = subs
@@ -682,9 +693,19 @@ def main(argv):
         # `keep` is the file as the owner keeps it (their private sections, keys and notes where
         # they wrote them); `view` is what may be handed on: the four sections alone.
         keep, view = fresh_to_keep, fresh
+        refused = None
         if file_state == "ok":
-            keep = W.merge(file_text, fresh_to_keep)
-            view = W.serve(W.merge(file_text, fresh))
+            try:
+                keep = W.merge(file_text, fresh_to_keep)
+                view = W.serve(W.merge(file_text, fresh))
+            except W.WhomError as e:
+                # The format refuses the refresh: the file names another owner, or another uid.
+                # (A `pinned` it cannot read fails lint above.) The file is left as it is and
+                # nothing from it is served; the reason names front-matter values, never a path.
+                refused = plain(str(e), 300)
+                warn("the WHOM.md file %s is not refreshed and not served: %s" % (file_name, refused))
+                file_state, keep, view = "invalid", fresh_to_keep, fresh
+        if file_state == "ok":
             if W.lint(keep, file=True) or W.lint(view):
                 # The refresh of a conforming file with a conforming fresh record should conform;
                 # if it somehow does not, the owner still gets an answer and the file is left alone.
@@ -692,6 +713,9 @@ def main(argv):
                 file_state, keep, view = "invalid", fresh_to_keep, fresh
 
         if opts["save"]:
+            if refused:
+                return fail("FORBIDDEN", "the WHOM.md file %s cannot be refreshed; --save will not overwrite it: %s" % (file_name, refused),
+                            "the file's owner: line must name you, and its uid: this person; correct the file or move it aside, then save again")
             if file_state == "invalid":
                 return fail("FORBIDDEN", "the WHOM.md file %s does not pass lint; --save will not overwrite it" % file_name,
                             "fix the file (the format's lint names what is wrong) or move it aside, then save again")
@@ -716,7 +740,7 @@ def main(argv):
             saved = True
             warn("saved %s" % target)
 
-        if not quotes and '"' in W.body(view):
+        if not quotes and quoted(W.body(view)):
             view, withheld = without_quotes(view)
             if withheld:
                 warn("%s of the WHOM.md file %s quote somebody and are withheld from this record (quotes: no); "
