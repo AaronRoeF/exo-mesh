@@ -4,6 +4,10 @@ Releases of exo-mesh. Each entry names the source commit it was exported from.
 
 ---
 
+## [2026-12-03] — v0.6.5 — sync: the job lock is an flock the kernel holds for as long as the sync runs, so a lock can no longer be left behind; the pid file and takeover from 0.6.4 are gone
+- Source commit: a4b4ba4
+
+
 ## [2026-12-03] — v0.6.4 — sync: a lock left behind by a reboot or a killed run is taken over instead of blocking every later sync; the holder records its pid and a running sync keeps its lock
 - Source commit: 82ef887
 

@@ -14,36 +14,30 @@ PY="$BIN/exo-mail-python"
 export PATH="$EXO_MAIL_HOME/venv/bin:$(dirname "$EXO_NOTMUCH"):/usr/bin:/bin:/usr/sbin:/sbin"
 LOG="${EXO_MAIL_SYNC_LOG:-$EXO_MAIL_HOME/sync.log}"
 AUDIT="$EXO_MAIL_STORE/audit.jsonl"
-LOCKDIR="$EXO_MAIL_STORE/.sync.lock.d"
+LOCKFILE="$EXO_MAIL_STORE/.sync.lock"
 NOTMUCH="$EXO_NOTMUCH"
 # Soft cap on the whole mail tree, in MB. Over it, the log gets a ranked list of
 # ways to reclaim space (it never deletes anything by itself).
 CAP_MB="${EXO_MAIL_STORAGE_CAP_MB:-14336}"
 
 mkdir -p "$EXO_MAIL_STORE"
-# lock:begin — job-level lock (portable, atomic): mkdir succeeds only if not held, and the holder
-# records its pid inside. A lock whose holder is gone is taken over. Without that, a reboot or a
-# kill -9 mid-sync leaves the directory behind and every later run skips "previous sync still
-# running" and exits 0: the job looks healthy and pulls nothing until somebody removes it by hand.
-lock_holder_alive(){  # $1 = lock dir. True only while the recorded pid is a running sync.
-  local pid; pid=$(cat "$1/pid" 2>/dev/null) || return 1
-  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
-  ps -p "$pid" -o command= 2>/dev/null | grep -q "exo-mail-sync"
-}
-take_lock(){  # $1 = lock dir. 0: this run holds it. 1: a live sync does, so skip.
-  local d="$1"
-  if mkdir "$d" 2>/dev/null; then echo $$ >"$d/pid"; return 0; fi
-  lock_holder_alive "$d" && return 1
-  # No pid yet and under a minute old: a run that has made the directory and not written its pid.
-  if [ ! -e "$d/pid" ] && [ -n "$(find "$d" -maxdepth 0 -mmin -1 2>/dev/null)" ]; then return 1; fi
-  echo "$(date '+%F %T') stale lock: holder $(cat "$d/pid" 2>/dev/null || echo unrecorded) is gone, taking over" >>"$LOG"
-  rm -f "$d/pid"; rmdir "$d" 2>/dev/null
-  mkdir "$d" 2>/dev/null || return 1
-  echo $$ >"$d/pid"
+# lock:begin — one sync at a time. The lock is an flock(2) on a file descriptor this shell keeps open,
+# so the kernel holds it and the kernel drops it: when the sync exits, is killed, or the machine
+# reboots, the lock is gone with it. Nothing is cleaned up and nothing is judged by age, pid or name.
+# (A directory made with mkdir was the lock before. A reboot mid-sync left it behind, and every later
+# run skipped "previous sync still running" and exited 0 until somebody removed it by hand.)
+take_lock(){  # $1 = lock file. 0: this shell holds the lock until it exits. 1: another sync holds it.
+  exec 9>>"$1" || return 1
+  "$PY" -c 'import fcntl, sys
+try:
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(1)'
 }
 # lock:end
-if ! take_lock "$LOCKDIR"; then echo "$(date '+%F %T') skip: previous sync still running" >>"$LOG"; exit 0; fi
-trap 'rm -f "$LOCKDIR/pid"; rmdir "$LOCKDIR" 2>/dev/null' EXIT
+if ! take_lock "$LOCKFILE"; then echo "$(date '+%F %T') skip: previous sync still running" >>"$LOG"; exit 0; fi
+# The directory lock an earlier version left behind means nothing now; remove it if it is there.
+rm -f "$EXO_MAIL_STORE/.sync.lock.d/pid" 2>/dev/null; rmdir "$EXO_MAIL_STORE/.sync.lock.d" 2>/dev/null
 ts(){ date -u '+%FT%TZ'; }
 
 # Per-account Gmail query. EXO_GMI_QUERY_<ACCT> (upper-cased, - to _) overrides;
