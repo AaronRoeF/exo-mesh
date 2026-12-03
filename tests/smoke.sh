@@ -181,9 +181,12 @@ bash -n "$BIN/exo-mail-sync.sh" \
   && pass "exo-mail-sync.sh: syntax OK (NOT executed — it does real pulls)" \
   || fail "exo-mail-sync.sh: syntax error"
 
-grep -q 'mkdir "$LOCKDIR"' "$BIN/exo-mail-sync.sh" \
+grep -q 'take_lock "$LOCKDIR"' "$BIN/exo-mail-sync.sh" && grep -q 'if mkdir "$d" 2>/dev/null' "$BIN/exo-mail-sync.sh" \
   && pass "sync takes an atomic lock (overlapping runs are a no-op)" \
   || fail "sync has no lock"
+grep -q 'lock_holder_alive "$d" && return 1' "$BIN/exo-mail-sync.sh" \
+  && pass "a lock whose holder is gone is taken over, not obeyed forever" \
+  || fail "sync lock has no takeover for a dead holder"
 
 # ---------------------------------------------------------------- 7. docs match code
 section "docs match code"

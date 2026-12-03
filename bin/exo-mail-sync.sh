@@ -21,9 +21,29 @@ NOTMUCH="$EXO_NOTMUCH"
 CAP_MB="${EXO_MAIL_STORAGE_CAP_MB:-14336}"
 
 mkdir -p "$EXO_MAIL_STORE"
-# job-level lock (portable, atomic): mkdir succeeds only if not held
-if ! mkdir "$LOCKDIR" 2>/dev/null; then echo "$(date '+%F %T') skip: previous sync still running" >>"$LOG"; exit 0; fi
-trap 'rmdir "$LOCKDIR" 2>/dev/null' EXIT
+# lock:begin — job-level lock (portable, atomic): mkdir succeeds only if not held, and the holder
+# records its pid inside. A lock whose holder is gone is taken over. Without that, a reboot or a
+# kill -9 mid-sync leaves the directory behind and every later run skips "previous sync still
+# running" and exits 0: the job looks healthy and pulls nothing until somebody removes it by hand.
+lock_holder_alive(){  # $1 = lock dir. True only while the recorded pid is a running sync.
+  local pid; pid=$(cat "$1/pid" 2>/dev/null) || return 1
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  ps -p "$pid" -o command= 2>/dev/null | grep -q "exo-mail-sync"
+}
+take_lock(){  # $1 = lock dir. 0: this run holds it. 1: a live sync does, so skip.
+  local d="$1"
+  if mkdir "$d" 2>/dev/null; then echo $$ >"$d/pid"; return 0; fi
+  lock_holder_alive "$d" && return 1
+  # No pid yet and under a minute old: a run that has made the directory and not written its pid.
+  if [ ! -e "$d/pid" ] && [ -n "$(find "$d" -maxdepth 0 -mmin -1 2>/dev/null)" ]; then return 1; fi
+  echo "$(date '+%F %T') stale lock: holder $(cat "$d/pid" 2>/dev/null || echo unrecorded) is gone, taking over" >>"$LOG"
+  rm -f "$d/pid"; rmdir "$d" 2>/dev/null
+  mkdir "$d" 2>/dev/null || return 1
+  echo $$ >"$d/pid"
+}
+# lock:end
+if ! take_lock "$LOCKDIR"; then echo "$(date '+%F %T') skip: previous sync still running" >>"$LOG"; exit 0; fi
+trap 'rm -f "$LOCKDIR/pid"; rmdir "$LOCKDIR" 2>/dev/null' EXIT
 ts(){ date -u '+%FT%TZ'; }
 
 # Per-account Gmail query. EXO_GMI_QUERY_<ACCT> (upper-cased, - to _) overrides;
