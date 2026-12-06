@@ -2,7 +2,7 @@
 ''''exec "${0%/*}/exo-mail-python" "$0" "$@" # '''
 """exo-mesh-since — what changed in your relationships since a window.
 
-  exo-mesh since [--since 26h|7d|2026-09-01] [--horizon 3d] [--json]
+  exo-mesh since --as TOOL [--since 26h|7d|2026-09-01] [--horizon 3d] [--json]
                  [--include people,meetings,diff] [--min-signal N]
 
 Three sections, all computed locally and offline:
@@ -34,13 +34,22 @@ local replica. A channel whose source is absent is reported as null in `sources`
 silently zero. A store a REQUESTED section cannot be computed without is a hard
 NOTFOUND naming that store.
 
-Env: EXO_MAIL_STORE (the databases) · EXO_MAIL_PEOPLE (the person files) ·
-EXO_MAIL_SELF_EMAILS (your own addresses) — all resolved by exomail_config.
+THE PERSON FILES. The bedrock flag and the diff read the person files' front matter, and only
+through the WHOM gateway, as the tool --as names: one headers call, and one call for the files the
+gateway withholds (front matter it cannot read), each one access entry. With no --as, or for a
+tool the owner gave less than the whole file, nothing of them is read: bedrock is unknown (null)
+and the diff has no file to compare, as with no person-file directory configured. A person whose
+file is withheld is bedrock unknown too, never false, and the diff says nothing about them. The
+person-file link the mesh holds (`person_file`) is shown only to a tool the owner gave a level.
+
+Env: EXO_MAIL_STORE (the databases) · EXO_MAIL_SELF_EMAILS (your own addresses) — resolved by
+exomail_config.
 """
 import os, sys, re, json, time, sqlite3, subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import exomail_config as CFG
+import mesh_person as MP
 
 NM = CFG.notmuch_bin()
 APPLE_EPOCH = 978307200
@@ -224,7 +233,9 @@ def cal_ahead(path, lo, hi, selves):
 
 
 # ----------------------------------------------------------------------------- the mesh
-def load_identities(path):
+def load_identities(path, shown=True):
+    """Every identity of the mesh. shown says whether its person-file link may be shown to the
+    caller (mesh_person.links_shown): when not, the link is left empty, as for an identity with none."""
     con = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
     con.row_factory = sqlite3.Row
     try:
@@ -239,7 +250,7 @@ def load_identities(path):
             "id": r["id"], "name": r["name"] or "",
             "emails": [e for e in (r["emails"] or "").split() if "@" in e],
             "phones": [p for p in (r["phones"] or "").split() if p],
-            "person_file": CFG.row_get(r, "person_file") or "",
+            "person_file": (CFG.row_get(r, "person_file") or "") if shown else "",
             "email_last": r["email_last"] or 0, "email_count": r["email_count"] or 0,
             "email_sent": r["email_sent"] or 0, "email_recv": r["email_recv"] or 0,
             "imsg_last": r["imsg_last"] or 0, "imsg_count": r["imsg_count"] or 0,
@@ -297,27 +308,18 @@ def pinned_broadcast(path):
 
 
 # ----------------------------------------------------------------------------- person files
-def load_person_files(d):
-    """[{slug, name, email, work_email, mobile, phone, org, title, last_updated, bedrock}]"""
-    out = []
-    if not d or not os.path.isdir(d):
+def load_person_files(caller):
+    """[{slug, name, email, work_email, mobile, phone, org, title, last_updated, bedrock}]: every
+    person's front matter as text, from the WHOM gateway as `caller` (one headers call). None when
+    the caller may not have the whole file or the person-file directory cannot be listed: the
+    same as no directory configured. No file is opened here."""
+    heads, whole = MP.people_headers(caller)
+    if not whole:
         return None
-    for fn in sorted(os.listdir(d)):
-        if not fn.endswith(".md"):
-            continue
-        try:
-            head = open(os.path.join(d, fn), encoding="utf-8", errors="ignore").read(4000)
-        except OSError:
-            continue
-        fm = {}
-        if head.startswith("---"):
-            body = head.split("---", 2)
-            block = body[1] if len(body) > 2 else ""
-            for ln in block.splitlines():
-                k, sep, v = ln.partition(":")
-                if sep and k.strip() and not k.startswith((" ", "\t", "-")):
-                    fm[k.strip().lower()] = v.strip().strip('"').strip("'")
-        fm["slug"] = fn[:-3]
+    out = []
+    for head in sorted(heads, key=lambda h: h["slug"]):
+        fm = dict((str(k).strip().lower(), MP.front_text(v).strip()) for k, v in head["meta"].items())
+        fm["slug"] = head["slug"]
         out.append(fm)
     return out
 
@@ -327,8 +329,17 @@ def is_placeholder(v):
 
 
 # ----------------------------------------------------------------------------- assembly
+def withheld_match(row_or_file, unknown):
+    """Whether a person's link or name finds a file the gateway withholds: unknown is (slugs,
+    normalized names), a name being the slug's words."""
+    slugs, names = unknown
+    pf = (row_or_file.get("person_file") or "").lower()
+    nn = norm_name(row_or_file.get("name"))
+    return bool((pf and pf in slugs) or (nn and nn in names))
+
+
 def build_people(ident, by_key, recv, sent, imsgw, calw, selves, sup, pins, bcast_addrs,
-                 bedrock_slugs, bedrock_names, people_readable, now, min_signal):
+                 bedrock_slugs, bedrock_names, unknown, people_readable, now, min_signal):
     ev = {}
 
     def bump(k, ch, n, direction):
@@ -406,6 +417,8 @@ def build_people(ident, by_key, recv, sent, imsgw, calw, selves, sup, pins, bcas
         nn = norm_name(name)
         bed = None if not people_readable else bool(
             ((pf or "").lower() in bedrock_slugs) or (nn and nn in bedrock_names))
+        if bed is False and withheld_match({"person_file": pf, "name": name}, unknown):
+            bed = None   # their file is there and withheld: unknown, never false
         rows.append({"identity_id": ident_id, "name": name or (low[0] if low else ""),
                      "emails": emails, "phones": phones, "person_file": pf,
                      "in_window": {"email": g["email"], "imsg": g["imsg"], "cal": g["cal"]},
@@ -455,12 +468,14 @@ def match_person_files(row, files):
     return [], None
 
 
-def build_diff(rows, files, recency, windowed, now):
+def build_diff(rows, files, recency, windowed, now, unknown=(set(), set())):
     out = []
     for row in rows:
         if row["class"] in ("automated", "broadcast"):
             continue
         cands, tier = match_person_files(row, files)
+        if not cands and withheld_match(row, unknown):
+            continue   # their file is there and withheld: no claim about it, not even that it is missing
         if len(cands) > 1:
             out.append({"identity_id": row["identity_id"], "person_file": None,
                         "kind": "ambiguous", "name": row["name"],
@@ -543,9 +558,12 @@ def build_meetings(events, by_key, ident, now):
 # Spelled out rather than sliced out of the module docstring: the polyglot header's exec line IS a
 # string literal, so it takes the `__doc__` slot and the prose below it does not. A help flag that
 # raises IndexError is worse than no help flag at all.
-USAGE = ("exo-mesh since [--since 26h|7d|2026-09-01] [--horizon 3d] [--json]\n"
+USAGE = ("exo-mesh since --as TOOL [--since 26h|7d|2026-09-01] [--horizon 3d] [--json]\n"
          "               [--include people,meetings,diff] [--min-signal N]\n"
          "\n"
+         "  --as          the tool that asks: exo, job:<name>, or another tool's name. The person\n"
+         "                files are read only for a tool the owner gave the whole file; without\n"
+         "                it bedrock is unknown and the diff compares no file.\n"
          "  --since       lookback for interactions. A duration or an ISO date. Default 7d.\n"
          "  --horizon     lookforward for meetings. A duration. Default 3d.\n"
          "  --include     which sections to compute: people, meetings, diff. Default all three.\n"
@@ -559,6 +577,7 @@ def usage():
 
 
 def main(argv):
+    caller, argv = MP.take_as(argv)
     args = {"since": "7d", "horizon": "3d", "include": ",".join(SECTIONS), "min-signal": "1"}
     i = 0
     while i < len(argv):
@@ -601,7 +620,8 @@ def main(argv):
         return out_err("NOTFOUND", "no calendar at %s" % CAL, "run exo-cal sync")
 
     selves = set(e.lower() for e in CFG.self_emails())
-    ident = load_identities(MESHDB) if needs_mesh else []
+    shown = MP.links_shown(caller)   # whether the person-file links the mesh holds may be shown
+    ident = load_identities(MESHDB, shown) if needs_mesh else []
     if ident is None:
         return out_err("NOTFOUND", "no identity table in %s" % MESHDB, "run exo-mesh-resolve")
     by_key = {}
@@ -622,9 +642,13 @@ def main(argv):
         sources["imessage"] = SNAP if imsgw is not None else None
         calw = cal_window(CAL, since_ts, now, selves)
         sources["calendar"] = CAL if calw is not None else None
-        pdir = CFG.people_dir()
-        files = load_person_files(pdir)
+        files = load_person_files(caller)
+        withheld = MP.people_withheld(caller) if files is not None else None
+        if withheld is None:
+            files = None   # what the gateway withholds cannot be told: unknown, as with no directory
         people_readable = files is not None
+        unknown = (set(s.lower() for s in (withheld or ())),
+                   set(norm_name(s.replace("-", " ")) for s in (withheld or ())) - {""})
         bedrock_slugs = set()
         bedrock_names = set()
         for f in (files or []):
@@ -635,7 +659,7 @@ def main(argv):
         people_rows = build_people(ident, by_key, recv, sent, imsgw, calw, selves,
                                    suppressed_keys(CFG.store_path("mesh-suppress.tsv")),
                                    pinned_broadcast(CFG.store_path("sender-rules.tsv")),
-                                   bcast_addrs, bedrock_slugs, bedrock_names, people_readable,
+                                   bcast_addrs, bedrock_slugs, bedrock_names, unknown, people_readable,
                                    now, min_signal)
         windowed = {}
         for src in (recv or {}), (sent or {}):
@@ -646,7 +670,7 @@ def main(argv):
                               for r in people_rows]
             counts["people"] = "%d people" % len(people_rows)
         if "diff" in want:
-            data["diff"] = build_diff(people_rows, files or [], address_recency(CDB), windowed, now)
+            data["diff"] = build_diff(people_rows, files or [], address_recency(CDB), windowed, now, unknown)
             counts["diff"] = "%d enrichment candidates" % len(data["diff"])
 
     if "meetings" in want:
@@ -655,7 +679,7 @@ def main(argv):
             return out_err("NOTFOUND", "no events table in %s" % CAL, "run exo-cal sync")
         sources["calendar"] = CAL
         if not ident and os.path.exists(MESHDB):
-            ident = load_identities(MESHDB) or []
+            ident = load_identities(MESHDB, shown) or []
             sources["mesh"] = MESHDB
             for idx, p in enumerate(ident):
                 for k in [e.lower() for e in p["emails"]] + p["phones"]:

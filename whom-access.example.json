@@ -1,0 +1,6 @@
+{"private_change_entries": true,
+ "tools": {"exo": {"level": "file"},
+           "job:*": {"level": "file"},
+           "job:example-untrusted": {"level": "none"},
+           "job:example-drafter": {"level": "file", "draft_check": true},
+           "example-outside-tool": {"level": "record"}}}

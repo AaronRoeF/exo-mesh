@@ -37,6 +37,13 @@ on the channels read.
 
 READ-ONLY. Every SQLite store is opened with mode=ro, and the only process launched is the local
 notmuch binary, with read-only subcommands. Stdlib only, like exomail_config.
+
+PEOPLE. What a command knows of the people files (bedrock, a status, an address) comes from the
+WHOM gateway (whom_gateway), asked as the tool the command's own --as names (take_as, add_as):
+people_headers, people_withheld, bedrock_index and bedrock_of. Nothing here opens a people file or
+a WHOM file; with no --as, or for a tool with no level, a command gets no people data and runs as
+with no people directory, and the person-file links the databases hold are not shown
+(links_shown).
 """
 
 import datetime
@@ -60,6 +67,8 @@ __all__ = [
     "mesh_path", "snapshot_path", "mail_path", "Zone", "parse_duration", "parse_day",
     "resolve_window", "in_window", "load_timeline", "fetch_mail_details", "iso_day", "utc_day",
     "bedrock_index", "promise_in", "promises_to", "firm_promise_in", "firm_promises_from", "ro_connect",
+    "take_as", "add_as", "AS_HELP", "front_text", "people_headers", "people_withheld", "links_shown",
+    "bedrock_of",
 ]
 
 EXIT = {"OK": 0, "USAGE": 1, "NOTFOUND": 2, "AMBIGUOUS": 8}
@@ -332,42 +341,168 @@ def resolve_person(query, identities):
                     "exo-mail contact search <text> lists near matches")
 
 
+# ----------------------------------------------------------------------------- who asks
+def take_as(argv):
+    """(caller, words): a command's `--as TOOL` (or `--as=TOOL`) taken out of its words, the other
+    words in their order. The caller is the gateway's reading of the value
+    (`whom_gateway.tool_name`): a value that is not a tool's name, a missing value, and an --as
+    given twice all name nobody (None). A word after `--` is a word, never an option. Nothing else
+    names the caller: no environment variable and no setting."""
+    import whom_gateway as G
+    caller, named, words, i, rest = None, 0, [], 0, False
+    while i < len(argv):
+        a = argv[i]
+        i += 1
+        if rest or a == "--":
+            rest = True
+            words.append(a)
+            continue
+        if a == "--as" or a.startswith("--as="):
+            named += 1
+            if a == "--as":
+                value = argv[i] if i < len(argv) else None
+                i += 1
+            else:
+                value = a[len("--as="):]
+            caller = G.tool_name(value) if named == 1 else None
+            continue
+        words.append(a)
+    return caller, words
+
+
+AS_HELP = ("the tool that asks: exo, job:<name>, or another tool's name. The owner's settings give it a "
+           "level for the people files; without it, or for a tool with no level, the command reads "
+           "none and runs as with no people directory")
+
+
+def add_as(parser):
+    """Give an argparse parser the --as option, read as `take_as` reads it: the caller is
+    `args.caller` (None when nobody is named)."""
+    import argparse
+
+    class _As(argparse.Action):
+        def __call__(self, parser, ns, value, option_string=None):
+            import whom_gateway as G
+            ns.caller = G.tool_name(value) if not getattr(ns, "_as_given", False) else None
+            ns._as_given = True
+
+    parser.add_argument("--as", dest="caller", action=_As, default=None, metavar="TOOL", help=AS_HELP)
+
+
+# ----------------------------------------------------------------------------- the people files
+def front_text(value):
+    """A front-matter value as text, the way a people file states it: true/false for a truth
+    value, the digits of a number, the items of a list joined by ", ", and "" for none."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, list):
+        return ", ".join(front_text(one) for one in value)
+    if value is None:
+        return ""
+    return str(value)
+
+
+def _people_listable():
+    """Whether the people directory is configured and can be listed. Nothing is opened: it is the
+    one fact the gateway's answer cannot carry, since a directory it cannot list answers as one
+    that holds no file."""
+    folder = CFG.people_dir()
+    return bool(folder) and os.path.isdir(folder) and os.access(folder, os.R_OK | os.X_OK)
+
+
+def people_headers(caller):
+    """What a front-matter reader may know of the people files: (headers, whole).
+
+    headers is every person's {"slug", "kind", "meta"} as the gateway (`whom_gateway.headers`)
+    answers `caller`: one pass, one access entry whose person is `*`, and [] for a caller it
+    refuses. whole is True only when that answer came at the whole-file level, the one level whose
+    meta holds the owner's own keys (bedrock, status, type, last_updated ...), and the people
+    directory can be listed: the gateway answers a directory it cannot list with no file at all,
+    which is unknown here, never "nobody". A reader for which whole is False behaves as it does
+    with no people directory configured. No file is opened here."""
+    import whom_gateway as G
+    level = G.level_of(caller)["level"]
+    answer = G.headers_answer(caller)
+    if answer.status != G.OK or not isinstance(answer.value, list):
+        return [], False
+    return answer.value, level == G.FILE and _people_listable()
+
+
+def people_withheld(caller):
+    """The slugs of the files the gateway finds and does not hand a header of (whom_gateway.withheld:
+    front matter it cannot follow, a file it cannot read), as a set; None when the gateway refuses
+    `caller`. One call, one access entry for everyone. A reader that guards on front matter asks it
+    after a `people_headers` answer that is whole, and reads each such person as unknown, never as
+    absent: a guard built on headers alone would read a file it was not handed as "no such key"."""
+    import whom_gateway as G
+    answer = G.withheld_answer(caller)
+    if answer.status != G.OK or not isinstance(answer.value, list):
+        return None
+    return set(answer.value)
+
+
+def links_shown(caller):
+    """Whether a command run as `caller` may print the person-file links the databases hold: the
+    `person_file` slug that exo-mail-contacts and the resolver store beside an address or an
+    identity, and anything read off it. A link says that the owner keeps a file on the person, so
+    it is shown to a caller the owner gave a level (the record or the whole file) and to no other:
+    not to one that names no tool, nor to a tool the settings leave at none. Only the owner's
+    settings are read."""
+    import whom_gateway as G
+    return G.level_of(caller)["level"] != G.NONE
+
+
 # ----------------------------------------------------------------------------- bedrock
-_BEDROCK_TRUE = re.compile(r"^bedrock:\s*true\s*$", re.M)
-_BEDROCK_NAME = re.compile(r"^name:\s*(.+?)\s*$", re.M)
 _BEDROCK_WORDS = re.compile(r"[a-z0-9]+")
-BEDROCK_HEAD_CHARS = 2000
 
 
-def bedrock_index(people_dir):
-    """(slugs, normalized names, readable) for person files carrying `bedrock: true` in their
-    first 2000 characters -- a body is never read. readable is False, with both sets empty, when
-    the directory does not exist or cannot be listed (a mode-000 directory passes os.path.isdir
-    but raises on os.listdir, so the OSError is caught here rather than left to the caller). This
-    is the one rule exo-day's `_bedrock` and exo-mail's `_bedrock_slugs` each held a copy of
-    before this change (design.md D9); an unreadable directory now reads as unknown on every
-    surface instead of raising."""
+def _bedrock_name(raw):
+    return " ".join(sorted(_BEDROCK_WORDS.findall((raw or "").lower())))
+
+
+def bedrock_index(caller):
+    """(slugs, normalized names, readable, unknown) for the people whose front matter says
+    `bedrock: true`, taken through the gateway as `caller` (`people_headers`, then
+    `people_withheld`): a body is never read, and no file is opened here. readable is False, with
+    every set empty, for a caller the gateway does not give the whole file and when the people
+    directory cannot be listed: an unreadable directory reads as unknown on every surface, never as
+    false. unknown is (slugs, normalized names) of the files the gateway finds and withholds: their
+    front matter cannot be read, so whether they say bedrock is unknown, never false; a name is the
+    slug's words, the one name such a file has here. This is the one rule exo-day's `_bedrock`,
+    exo-mail's `_bedrock_slugs`, the prep brief and the warm-path flag all read (design.md D9);
+    `bedrock_of` applies it to one person."""
     slugs, names = set(), set()
-    if not people_dir or not os.path.isdir(people_dir):
-        return slugs, names, False
-    try:
-        filenames = os.listdir(people_dir)
-    except OSError:
-        return slugs, names, False
-    for fn in filenames:
-        if not fn.endswith(".md"):
+    heads, whole = people_headers(caller)
+    withheld = people_withheld(caller) if whole else None
+    if not whole or withheld is None:
+        return slugs, names, False, (set(), set())
+    for head in heads:
+        meta = head["meta"]
+        if front_text(meta.get("bedrock")).strip() != "true":
             continue
-        try:
-            head = open(os.path.join(people_dir, fn), encoding="utf-8", errors="ignore").read(BEDROCK_HEAD_CHARS)
-        except OSError:
-            continue
-        if _BEDROCK_TRUE.search(head):
-            slugs.add(fn[:-3].lower())
-            m = _BEDROCK_NAME.search(head)
-            raw = m.group(1) if m else fn[:-3].replace("-", " ")
-            names.add(" ".join(sorted(_BEDROCK_WORDS.findall(raw.lower()))))
+        slug = head["slug"]
+        slugs.add(slug.lower())
+        names.add(_bedrock_name(front_text(meta.get("name")).strip() or slug.replace("-", " ")))
     names.discard("")
-    return slugs, names, True
+    unknown = (set(one.lower() for one in withheld),
+               set(_bedrock_name(one.replace("-", " ")) for one in withheld) - {""})
+    return slugs, names, True, unknown
+
+
+def bedrock_of(index, person_file, name):
+    """Whether one person is a designated (BEDROCK) relationship, by `bedrock_index`'s answer: True
+    when their person-file link or their name finds a file that says so, None (unknown) when the
+    people files cannot be read or the link or name finds a file the gateway withholds, and False
+    otherwise."""
+    slugs, names, readable, (unknown_slugs, unknown_names) = index
+    if not readable:
+        return None
+    pf, norm = (person_file or "").lower(), _bedrock_name(name)
+    if (pf and pf in slugs) or (norm and norm in names):
+        return True
+    if (pf and pf in unknown_slugs) or (norm and norm in unknown_names):
+        return None
+    return False
 
 
 # ----------------------------------------------------------------------------- time

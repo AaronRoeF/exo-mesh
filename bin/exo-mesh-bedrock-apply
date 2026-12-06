@@ -1,27 +1,47 @@
 #!/bin/sh
 ''''exec "${0%/*}/exo-mail-python" "$0" "$@" # '''
-"""exo-mesh-bedrock-apply — write BEDROCK designations into person files from a
+"""exo-mesh-bedrock-apply --as exo [--apply] — record BEDROCK designations in person files from a
 confirmed list.
 
-BEDROCK criterion 4 ("survived a context change") is a human call, not a query; this
-tool records that call. Input is a TSV of confirmed people (EXO_MAIL_BEDROCK_STAGE,
-default bedrock-confirmed.tsv in the work dir). It CREATEs a person file where none
-exists (name + emails from the mesh + bedrock:true + relationship + provenance) and
-UPDATEs an existing one by inserting the bedrock frontmatter (never clobbering).
-Emails/span are read from mesh.db by the confirmed mesh_match name. DRY-RUN by
-default; --apply writes. Reversible (local markdown).
+BEDROCK criterion 4 ("survived a context change") is a human call, not a query; this tool
+records that call. It is the owner's own decision, so the tool runs as Exo alone (`--as exo`):
+with any other caller, or none, it changes nothing and says so (exit 4). Input is a TSV of
+confirmed people (EXO_MAIL_BEDROCK_STAGE, default bedrock-confirmed.tsv in the work dir).
 
-Needs EXO_MAIL_PEOPLE set to a person-file directory; exits 2 if it is not.
+Every read and write goes through the WHOM gateway; this tool opens no person file. Whose file a
+person has is decided while planning, from one headers call: the staging row's own file, the
+mesh's link, the file named for them, then a file whose front matter lists one of their
+addresses. The dry run prints that file, and --apply writes that file and no other. A person whose
+file the gateway withholds (front matter it cannot read; found by the same four ways, the
+addresses by asking the gateway) is skipped and the dry run says so: no second file is made. A person with
+a file (a people file or a WHOM file) is annotated (whom_gateway.annotate): `bedrock: true` and
+`bedrock_confirmed: <today>` are set and one dated note is added. A file that says
+`bedrock: false` holds the owner's earlier call and this list is the newer one, so the value is
+changed and the value it had is written into the note; no other key is ever touched. A person
+the file already marks `bedrock: true` is skipped, so a second run changes nothing. A person with
+no file gets a new people file named for them (name, the two keys, the note): the gateway is asked
+by that name's slug, never by an address, so it can only make a new file. Emails and span are
+read from mesh.db by the confirmed mesh_match name. DRY-RUN by default; --apply writes.
+Reversible (local markdown, and every replaced value is in the note).
+
+Exits 2 when there is no staging file or the person files cannot be read (no person-file
+directory configured, or it cannot be listed); 4 when the caller is not Exo, or a write was
+refused.
 """
 import os, re, sqlite3, sys, datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import exomail_config as CFG
+import mesh_person as MP
+import whom_gateway as G
 
 STAGE = CFG.get("EXO_MAIL_BEDROCK_STAGE") or os.path.join(CFG.workdir(), "bedrock-confirmed.tsv")
-PEOPLE = CFG.people_dir()
 MESH = CFG.store_path("mesh.db")
 TODAY = datetime.date.today().isoformat()
-APPLY = "--apply" in sys.argv
+CALLER, ARGS = MP.take_as(sys.argv[1:])   # who asks: this launch's own --as, and nothing else
+APPLY = "--apply" in ARGS
+KEYS = {"bedrock": "true", "bedrock_confirmed": TODAY}
+REPLACE = ("bedrock", "bedrock_confirmed")   # the owner's newer call replaces an earlier one
+NOTE_MAX = 500
 
 def slugify(name):
     import unicodedata
@@ -72,62 +92,74 @@ def resolve_name(row):
         return m
     return row["said"]
 
-def find_file(row, name, person_file):
+ADDRESS = re.compile(r"[^\s<>,;:()\[\]\"']+@[^\s<>,;:()\[\]\"']+")   # as the gateway reads one
+
+def address_index(known):
+    """{address: slug} from the address keys of every header in `known`, any ` (label)` left out.
+    Of two files that list an address, the first by name, as the gateway finds one."""
+    index = {}
+    for slug in sorted(known):
+        for key in G.ADDRESS_KEYS:
+            for found in ADDRESS.findall(MP.front_text(known[slug]["meta"].get(key))):
+                index.setdefault(found.lower(), slug)
+    return index
+
+WITHHELD = object()   # find_slug's answer for a person whose file the gateway withholds
+
+def find_slug(row, name, person_file, emails, known, by_address, withheld=()):
+    """The slug of the person's file among `known` (every person's header, by slug): the staging
+    row's own file, then the mesh's link, then the file named for them, then a file whose front
+    matter lists one of their addresses. None when they have none. WITHHELD when a file the gateway
+    withholds comes first in that order: it is theirs before any file further down, and the
+    decision is never written into another one in its place."""
     pf = row["pfile"]
-    if pf and pf not in ("?", "(none)"):
-        return os.path.join(PEOPLE, pf)
-    if person_file:
-        cand = os.path.join(PEOPLE, person_file + ".md")
-        if os.path.exists(cand): return cand
-    return os.path.join(PEOPLE, slugify(name) + ".md")
+    for slug in ((pf[:-3] if pf.endswith(".md") else pf) if pf and pf not in ("?", "(none)") else "",
+                 person_file, slugify(name)):
+        if slug and slug in withheld:
+            return WITHHELD
+        if slug and slug in known:
+            return slug
+    for email in emails:
+        if email.strip().lower() in by_address:
+            return by_address[email.strip().lower()]
+    return None
 
-def insert_bedrock_fm(text, rel):
-    """Insert bedrock fields into an existing frontmatter block (idempotent)."""
-    m = re.match(r"^---\n(.*?\n)---\n", text, re.S)
-    if not m:
-        return text, False
-    fm = m.group(1)
-    if re.search(r"^bedrock:", fm, re.M):
-        return text, False
-    add = "bedrock: true\nbedrock_confirmed: %s   # criterion-4 — %s\n" % (TODAY, rel)
-    newfm = fm.rstrip("\n") + "\n" + add
-    body = text[m.end():]
-    note = "\n- [%s] BEDROCK designation applied (criterion-4) — %s.\n" % (TODAY, rel)
-    if "## Interactions" in body:
-        body = body.replace("## Interactions", "## Interactions" , 1) + note if not body.rstrip().endswith(note.strip()) else body
-    else:
-        body = body.rstrip() + "\n\n## Interactions\n" + note
-    return text[:m.start()] + "---\n" + newfm + "---\n" + body, True
+def withheld_for(row, name, person_file, emails, withheld):
+    """Whether a person with no file among the headers has one the gateway withholds (front matter
+    it cannot read): the row's own file, the mesh's link or the file named for them is withheld, or
+    the gateway, asked by one of their addresses, finds a file and refuses its header. Only "no such
+    person" means they have none: a file it holds back is still theirs, and a second one is never
+    made beside it."""
+    pf = row["pfile"]
+    for slug in ((pf[:-3] if pf.endswith(".md") else pf) if pf and pf not in ("?", "(none)") else "",
+                 person_file, slugify(name)):
+        if slug and slug in withheld:
+            return True
+    return any(G.header_answer(email.strip(), CALLER).status != G.NO_PERSON for email in emails if email.strip())
 
-def create_file(path, name, emails, rel, span):
-    email = emails[0] if emails else ""
-    spann = (" mesh span %.1fy." % span) if span else ""
-    return ("---\n"
-            "name: %s\n"
-            "org:\n"
-            "title:\n"
-            "type: other          # %s\n"
-            "email: %s\n"
-            "last_updated: %s\n"
-            "bedrock: true\n"
-            "bedrock_confirmed: %s   # criterion-4\n"
-            "---\n"
-            "<!-- created by exo-mesh-bedrock-apply %s -->\n\n"
-            "# %s\n\n"
-            "## Context\n"
-            "- **BEDROCK** relationship (confirmed %s): %s.%s\n\n"
-            "## Interactions\n"
-            "<!-- Format: - [YYYY-MM-DD] <source>: <what happened> -->\n"
-            "- [%s] BEDROCK designation applied (criterion-4) — %s.\n"
-            % (name, rel, ('"%s"' % email) if email else "", TODAY, TODAY, TODAY,
-               name, TODAY, rel, spann, TODAY, rel))
+def note_for(rel, span=0.0):
+    """The one dated line the gateway adds: what was decided and why, on one line of at most NOTE_MAX."""
+    spann = (" Mesh span %.1fy." % span) if span else ""
+    rel = " ".join((rel or "").split())[:NOTE_MAX - 60 - len(spann)]
+    return "BEDROCK designation applied (criterion-4) — %s.%s" % (rel or "confirmed", spann)
 
 def main():
-    if not PEOPLE:
-        print("no person-file directory configured — set EXO_MAIL_PEOPLE "
-              "(see config.env.example)"); return 2
+    if CALLER != G.EXO:
+        print("bedrock-apply records the owner's own decision and runs as exo alone (--as exo); nothing was changed")
+        return 4
     if not os.path.exists(STAGE):
         print("no staging file: %s" % STAGE); return 2
+    heads, whole = MP.people_headers(CALLER)   # one headers call: whose file is there, and who is bedrock already
+    if not whole:
+        print("the person files cannot be read (no person-file directory configured, or it cannot be listed); "
+              "nothing was changed")
+        return 2
+    known = dict((h["slug"], h) for h in heads)
+    withheld = MP.people_withheld(CALLER)   # the files the headers left out: front matter the gateway cannot read
+    if withheld is None:
+        print("the person files cannot be read (the WHOM gateway would not say which it withholds); nothing was changed")
+        return 2
+    by_address = address_index(known)
     plan = {"create": [], "update": [], "skip": []}
     for row in read_stage():
         if row["action"] not in ("create", "update"):
@@ -138,33 +170,50 @@ def main():
             emails, person_file, span = mesh_of(name)
         if row.get("email"):            # explicit override wins (merged rows leak the wrong address)
             emails = [row["email"]]
-        path = find_file(row, name, person_file)
-        if os.path.exists(path):
-            plan["update"].append((name, path, row["rel"], emails, span))
+        slug = find_slug(row, name, person_file, emails, known, by_address, withheld)
+        if slug is WITHHELD:
+            plan["skip"].append((name, "their file is withheld"))
+        elif slug and MP.front_text(known[slug]["meta"].get("bedrock")).strip() == "true":
+            plan["skip"].append((name, "already bedrock"))
+        elif slug:
+            plan["update"].append((name, slug, row["rel"], emails, span))
+        elif withheld_for(row, name, person_file, emails, withheld):
+            plan["skip"].append((name, "their file is withheld"))
         else:
-            plan["create"].append((name, path, row["rel"], emails, span))
+            plan["create"].append((name, slugify(name), row["rel"], emails, span))
 
     print("BEDROCK apply — %s\n" % ("APPLYING" if APPLY else "DRY-RUN (no writes; pass --apply)"))
-    for name, path, rel, emails, span in plan["create"]:
-        print("  CREATE  %-26s %-22s span=%.1fy %s" % (name[:26], os.path.basename(path), span, emails[0] if emails else "(stub — no email)"))
-    for name, path, rel, emails, span in plan["update"]:
-        print("  UPDATE  %-26s %-22s (+bedrock:true)" % (name[:26], os.path.basename(path)))
+    for name, slug, rel, emails, span in plan["create"]:
+        print("  CREATE  %-26s %-22s span=%.1fy %s" % (name[:26], slug, span, emails[0] if emails else "(stub — no email)"))
+    for name, slug, rel, emails, span in plan["update"]:
+        print("  UPDATE  %-26s %-22s (bedrock: true)" % (name[:26], slug))
     for said, action in plan["skip"]:
         print("  skip    %-26s (%s)" % (said[:26], action))
 
     if APPLY:
-        n = 0
-        for name, path, rel, emails, span in plan["create"]:
-            if os.path.exists(path): continue
-            open(path, "w", encoding="utf-8").write(create_file(path, name, emails, rel, span)); n += 1
-        for name, path, rel, emails, span in plan["update"]:
-            t = open(path, encoding="utf-8").read()
-            t2, changed = insert_bedrock_fm(t, rel)
-            if changed: open(path, "w", encoding="utf-8").write(t2); n += 1
+        n, refused = 0, []
+        for action in ("update", "create"):
+            for name, slug, rel, emails, span in plan[action]:
+                try:
+                    if action == "update":
+                        answer = G.annotate_answer(slug, KEYS, note_for(rel), CALLER, replace=REPLACE)
+                    else:
+                        # By the slug the plan named, never by an address: no file was found for them
+                        # while planning, so the gateway can only make a new one, named for them.
+                        answer = G.annotate_answer(slug, KEYS, note_for(rel, span), CALLER, replace=REPLACE, name=name)
+                except ValueError as error:
+                    refused.append((name, str(error))); continue
+                if answer.status == G.OK and answer.value.get("written"):
+                    n += 1
+                else:
+                    refused.append((name, answer.value if isinstance(answer.value, str) else answer.status))
         print("\nwrote/updated %d people files." % n)
-    else:
-        print("\n%d create · %d update · %d skip. Re-run with --apply to write."
-              % (len(plan["create"]), len(plan["update"]), len(plan["skip"])))
+        for name, why in refused:
+            print("  refused %-26s %s" % (name[:26], why))
+        return 4 if refused else 0
+    print("\n%d create · %d update · %d skip. Re-run with --apply to write."
+          % (len(plan["create"]), len(plan["update"]), len(plan["skip"])))
+    return 0
 
 if __name__ == "__main__":
     sys.exit(main() or 0)

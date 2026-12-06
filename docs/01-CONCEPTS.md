@@ -139,9 +139,12 @@ computed. A machine cannot tell "we still talk because we still work together" f
 "we still talk although nothing makes us." So:
 
 ```sh
-exo-mail bedrock candidates          # read-only: the review list, writes nothing
-exo-mail bedrock candidates --min-span 10 --alive-months 6
+exo-mail bedrock candidates --as exo          # read-only: the review list, writes nothing
+exo-mail bedrock candidates --as exo --min-span 10 --alive-months 6
 ```
+
+(`--as` names the tool that asks; each candidate's `status` is read from your person files
+through the WHOM gateway, and only for a tool you gave the whole file.)
 
 emits candidates and stops. If you keep person files, you confirm the fourth
 criterion yourself in a TSV and `exo-mesh-bedrock-apply` records your call as
@@ -169,7 +172,11 @@ status: active
 
 Then every mesh row carries a `person_file` link, `exo-mail contact show` points at
 it, the draft context block reminds you to open it before replying, and
-`exo-mesh-bedrock-apply` has somewhere to record a designation.
+`exo-mesh-bedrock-apply` has somewhere to record a designation. The link is shown only to
+a command or server whose `--as` names a tool with a level (`exo` has one by default; any
+other tool needs one in `whom-access.json`), and
+a file is opened only by the WHOM gateway (`bin/whom_gateway.py`), at that level. A WHOM.md
+file for the same person (in `EXO_MAIL_WHOM`) wins over the person file.
 
 Only the frontmatter is scanned, and only for the person's *own* addresses — prose in
 the body is ignored, so quoting someone else's address in your notes does not

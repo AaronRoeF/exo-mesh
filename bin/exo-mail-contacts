@@ -2,35 +2,39 @@
 ''''exec "${0%/*}/exo-mail-python" "$0" "$@" # '''
 """exo-mail-contacts — build the Relationship Mesh people index from the mail corpus.
 Per correspondent: sent/received counts, first/last contact, who-initiates, account.
-Optionally enriched from a directory of one markdown file per person
-(EXO_MAIL_PEOPLE). sqlite, no server."""
-import os,sys,re,json,sqlite3,subprocess,glob,time
+Optionally linked to the person files: each address a person's front matter names gets that
+file's slug, read through the WHOM gateway as the tool --as names (`exo-mail-contacts --as exo`).
+With no --as, or for a tool with no level, no address is linked, and stderr says so and why. sqlite,
+no server."""
+import os,sys,re,json,sqlite3,subprocess,time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import exomail_config as CFG
+import mesh_person as MP
 from email.parser import BytesHeaderParser
 from email.utils import parsedate_to_datetime, getaddresses
 NOTMUCH=CFG.notmuch_bin(); DB=CFG.store_path("contacts.db")
 ME=CFG.self_emails()
-PEOPLE=CFG.people_dir()
 ACCOUNTS=CFG.accounts()
-def people_map():
-    """{address: file-slug} from the people dir. Empty when none is configured."""
+ADDRESS_KEY=re.compile(r'(email|emails|alias|aliases|primary_email|personal_email|email_personal)',re.I)
+def people_map(caller):
+    """{address: file-slug} from the people files' front matter, through the gateway (one headers
+    call). Only the person's OWN addresses: the address keys of the front matter, never body prose.
+    Empty when the caller gets nothing or no people directory is configured."""
     m={}
-    if not PEOPLE: return m
-    for fp in glob.glob(PEOPLE+"/*.md"):
-        try: t=open(fp,encoding="utf-8",errors="ignore").read()
-        except Exception: continue
-        name=os.path.basename(fp)[:-3]
-        # only the person's OWN address: scan the YAML frontmatter block, not body prose
-        fm=t.split("---",2)[1] if t.startswith("---") and t.count("---")>=2 else ""
-        emails=set()
-        for line in fm.splitlines():
-            if re.match(r'\s*(email|emails|alias|aliases|primary_email|personal_email|email_personal)\s*:',line,re.I):
-                emails.update(re.findall(r'[\w.+-]+@[\w.-]+\.\w+',line))
-        for e in emails: m[e.lower()]=name
+    heads,_whole=MP.people_headers(caller)
+    for h in heads:
+        for key,value in h["meta"].items():
+            if not ADDRESS_KEY.fullmatch(str(key)): continue
+            for e in re.findall(r'[\w.+-]+@[\w.-]+\.\w+',MP.front_text(value)): m[e.lower()]=h["slug"]
     return m
-def build():
-    t0=time.time(); em=people_map()
+def build(caller=None):
+    t0=time.time()
+    if not MP.links_shown(caller):
+        # The index is rebuilt whole: without a caller with a level every link it held is gone.
+        why="no caller was named with --as" if caller is None else "the tool --as names has no level for the people files"
+        sys.stderr.write("exo-mail-contacts: no address is linked to a person file: %s "
+                         "(exo-mail-contacts --as exo links them)\n"%why)
+    em=people_map(caller)
     files=subprocess.run([NOTMUCH,"search","--output=files","*"],capture_output=True,text=True).stdout.splitlines()
     H=BytesHeaderParser(); ppl={}
     for fp in files:
@@ -63,4 +67,4 @@ def build():
     twoway=con.execute("SELECT count(*) FROM people WHERE sent>0 AND recv>0").fetchone()[0]
     linked=con.execute("SELECT count(*) FROM people WHERE person_file!=''").fetchone()[0]
     print(f"built {n} correspondents ({twoway} two-way, {linked} linked to a person file) in {time.time()-t0:.0f}s; db={os.path.getsize(DB)/2**20:.1f}MB")
-if __name__=="__main__": build()
+if __name__=="__main__": build(MP.take_as(sys.argv[1:])[0])

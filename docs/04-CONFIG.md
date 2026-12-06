@@ -62,7 +62,7 @@ set `EXO_MAIL_EMAIL_<ACCOUNT>` explicitly.
 | `EXO_MAIL_HOME` | `~/.local/share/exo-mail` | runtime dir — the venv it falls back to, the sync log |
 | `EXO_MAIL_ROOT` | notmuch `database.mail_root` | maildir root; one directory per account beneath it |
 | `EXO_MAIL_STORE` | `$EXO_MAIL_ROOT/exo` | every `.db`, the audit log, the rule files |
-| `EXO_MAIL_CONFIG_DIR` | `~/.config/exo-mail` | OAuth client secrets and tokens (mode 600) |
+| `EXO_MAIL_CONFIG_DIR` | `~/.config/exo-mail` | OAuth client secrets and tokens (mode 600), and `whom-access.json`: the level each tool has for a person's file (start from `whom-access.example.json`) |
 | `EXO_MAIL_WORKDIR` | `$EXO_MAIL_STORE/work` | scratch dir for tools that write reports |
 | `EXO_MAIL_BIN` | `$EXO_MAIL_HOME/bin` | where tools look for their siblings |
 | `EXO_NOTMUCH` | first found of the usual paths | the notmuch executable |
@@ -90,8 +90,8 @@ set `EXO_MAIL_EMAIL_<ACCOUNT>` explicitly.
 | Variable | Enables |
 |---|---|
 | `EXO_MAIL_NOTES` | the journal line in `exo-day`, and the default location of the people dir |
-| `EXO_MAIL_PEOPLE` | person-file enrichment across the mesh; `exo-mesh-bedrock-apply` |
-| `EXO_MAIL_WHOM` | the directory of your WHOM.md files (https://github.com/AaronRoeF/whom), one `<name>.whom.md` per person, which `exo-mesh-whom` reads and `exo-mesh-whom --save` writes (default `<store>/whom`). Unlike the databases beside it, nothing rebuilds these files: back them up |
+| `EXO_MAIL_PEOPLE` | person-file enrichment across the mesh; `exo-mesh-bedrock-apply`. Read only through the WHOM gateway (`bin/whom_gateway.py`) |
+| `EXO_MAIL_WHOM` | the directory of your WHOM.md files (https://github.com/AaronRoeF/whom), one `<name>.whom.md` per person, which the WHOM gateway (`bin/whom_gateway.py`) reads and writes, for `exo-mesh-whom` and its `--save` (default `<store>/whom`). Unlike the databases beside it, nothing rebuilds these files: back them up |
 | `EXO_MAIL_BEDROCK_STAGE` | where `exo-mesh-bedrock-apply` reads its confirmed list (default `<workdir>/bedrock-confirmed.tsv`) |
 | `EXO_MAIL_ARCHDOC_OUT` | where `exo-mail-archdoc` writes (default `<workdir>/exo-mail.md`) |
 | `EXO_MAIL_STATE_BACKUP` | the sync copies hand-authored rule files here. Unset = step skipped |

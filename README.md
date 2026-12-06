@@ -59,12 +59,13 @@ each person. Formal email can be stone cold while you text every week.
 **One person, not four strangers.** A work address, a personal Gmail and a mobile
 number resolve to a single identity, so "who is this?" has one complete answer.
 
-**Who someone is to you, in a file any agent can read.** `exo-mesh-whom "Jordan Rivera"`
+**Who someone is to you, in a file any agent can read.** `exo-mesh-whom --as exo "Jordan Rivera"`
 prints one [WHOM.md](https://github.com/AaronRoeF/whom) record: who they are to you, what
 has passed between you, what one of you said you will do, and what you both said, a source
 and a date on every line. What it finds in mail is marked `unconfirmed`, it never guesses
 who you mean, and with `--save` it keeps a file per person that you correct by hand and a
-refresh never overwrites. The MCP tool `whom` hands the same record to an agent.
+refresh never overwrites. The MCP tool `whom` hands the same record to an agent, on a server
+whose `--as` names a tool you gave a level; with no `--as` the answer is `FORBIDDEN`.
 
 **Get told who you're losing before they're gone.** `exo-mail contact drift
 --days 120` reports who has gone quiet across *every* channel — not the

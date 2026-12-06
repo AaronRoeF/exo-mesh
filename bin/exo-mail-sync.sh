@@ -90,15 +90,17 @@ else
 fi
 step mesh-resolve "$BIN/exo-mesh-resolve"
 # Drift must not nudge about relationships that ENDED. Dry run by default: review a
-# week of proposals first, then add --apply once you trust what it finds.
-[ -x "$BIN/exo-mesh-suppress-sweep" ] && step suppress-sweep "$BIN/exo-mesh-suppress-sweep"
+# week of proposals first, then add --apply once you trust what it finds. The sweep and the
+# correspondent index read the person files through the WHOM gateway; this sync is the owner's
+# own pipeline, so it names Exo as the tool that asks (--as exo). Without it they read none.
+[ -x "$BIN/exo-mesh-suppress-sweep" ] && step suppress-sweep "$BIN/exo-mesh-suppress-sweep" --as exo
 EXO_LABEL_PUSH=1 "$BIN/exo-mail-classify" >>"$LOG" 2>&1 || echo "$(date '+%F %T') classify step failed" >>"$LOG"
 step needs-reply "$BIN/exo-mail-needsreply"
 
 # rebuild the correspondent index once a day (~2min; skip if <20h old)
 CDB="$EXO_MAIL_STORE/contacts.db"
 if [ ! -f "$CDB" ] || [ $(( $(date +%s) - $(stat -f %m "$CDB") )) -gt 72000 ]; then
-  step mesh "$BIN/exo-mail-contacts"
+  step mesh "$BIN/exo-mail-contacts" --as exo
 fi
 
 printf '{"at":"%s","action":"sync.index","total":%s}\n' "$(ts)" "$("$NOTMUCH" count '*')" >>"$AUDIT"

@@ -31,11 +31,20 @@ INVARIANTS:
   * loud -- every applied suppression writes an observation note, so a later review
     can see what the machine decided on its own and disagree with it.
 
+THE PERSON FILES are read only through the WHOM gateway, as the tool --as names
+(`exo-mesh-suppress-sweep --as exo`): one headers call, and one call for the files the gateway
+withholds. With no --as, or for a tool the owner gave less than the whole file, the BEDROCK
+exclusion list cannot be seen, so nothing is proposed. Nor is anything proposed while the gateway
+withholds any file (front matter it cannot read): whether that person is BEDROCK is unknown, and a
+file it holds back may be the one a mesh row matches only by a name the file never shows. The
+output says how many files are withheld.
+
 Dry run is the default: no flag, no write. Exit 0 always (a proposal is not a failure).
 """
 import os, sys, re, json, time, subprocess, sqlite3, datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import exomail_config as CFG
+import mesh_person as MP
 
 MESH     = CFG.store_path("mesh.db")
 SUPPRESS = CFG.store_path("mesh-suppress.tsv")
@@ -63,8 +72,11 @@ PERSONAL_DOMAINS = {"gmail.com", "googlemail.com", "icloud.com", "me.com", "mac.
                     "yahoo.com", "ymail.com", "hotmail.com", "outlook.com", "live.com",
                     "aol.com", "msn.com", "proton.me", "protonmail.com", "comcast.net",
                     "verizon.net", "sbcglobal.net", "pm.me"}
-DEPARTED_RE = re.compile(r"^(?:status:\s*terminated|type:\s*former-)", re.M | re.I)
-BEDROCK_RE  = re.compile(r"^bedrock:\s*true\s*$", re.M)
+# The front-matter rules, over the values the gateway hands back as text.
+DEPARTED = (("status", re.compile(r"^terminated", re.I)), ("type", re.compile(r"^former-", re.I)))
+BEDROCK_RE  = re.compile(r"^true$")
+DEPARTED_EMAIL = re.compile(r"^([\w.+-]+@[\w.-]+)")
+DEPARTED_KEYS = ("email", "emails", "work_email")
 
 
 def nm(*a):
@@ -93,39 +105,38 @@ def suppressed_keys():
     return keys
 
 
-def scan_people():
-    """One pass over the people files -> (bedrock keys, departed records).
+def scan_people(caller):
+    """One pass over the people files' front matter -> (bedrock keys, departed records, readable,
+    withheld), through the WHOM gateway as `caller` (one headers call, one withheld call; no file
+    is opened here).
 
-    Returns readable=False when the vault is not available, and the caller then
-    proposes NOTHING: without the people files BEDROCK cannot be excluded, and a
-    sweep that cannot see its own exclusion list must not write."""
-    d = CFG.people_dir()
+    Returns readable=False when the people files are not available to this caller, or the
+    directory cannot be listed, or the gateway withholds any file (withheld is how many), and the
+    caller then proposes NOTHING: without every people file BEDROCK cannot be excluded, and a sweep
+    that cannot see its own exclusion list whole must not write."""
     bed_slugs, bed_names, departed = set(), set(), []
-    if not d or not os.path.isdir(d):
-        return bed_slugs, bed_names, departed, False
-    for fn in sorted(os.listdir(d)):
-        if not fn.endswith(".md"):
-            continue
-        slug = fn[:-3].lower()
-        try:
-            head = open(os.path.join(d, fn), encoding="utf-8", errors="ignore").read(2000)
-        except OSError:
-            continue
-        name = ""
-        m = re.search(r"^name:\s*(.+?)\s*$", head, re.M)
-        if m:
-            name = m.group(1)
-        if BEDROCK_RE.search(head):
+    heads, whole = MP.people_headers(caller)
+    held = MP.people_withheld(caller) if whole else None
+    if not whole or held is None or held:
+        return bed_slugs, bed_names, departed, False, len(held or ())
+    for head in sorted(heads, key=lambda h: h["slug"]):
+        meta, slug = head["meta"], head["slug"].lower()
+        name = MP.front_text(meta.get("name")).strip()
+        if BEDROCK_RE.match(MP.front_text(meta.get("bedrock")).strip()):
             bed_slugs.add(slug)
             bed_names.add(norm_name(name or slug.replace("-", " ")))
-        if DEPARTED_RE.search(head):
-            emails = [e.lower() for e in
-                      re.findall(r"^(?:email|emails|work_email):\s*([\w.+-]+@[\w.-]+)",
-                                 head, re.M | re.I)]
+        if any(rule.match(MP.front_text(meta.get(key)).strip()) for key, rule in DEPARTED):
+            # A plain value only, as a front-matter line states it: the first address on it.
+            emails = []
+            for key in DEPARTED_KEYS:
+                value = meta.get(key)
+                found = DEPARTED_EMAIL.match(value.strip()) if isinstance(value, str) else None
+                if found:
+                    emails.append(found.group(1).lower())
             departed.append({"slug": slug, "name": name or slug.replace("-", " "),
                              "emails": emails})
     bed_names.discard("")
-    return bed_slugs, bed_names, departed, True
+    return bed_slugs, bed_names, departed, True, 0
 
 
 def identities():
@@ -175,12 +186,12 @@ def thread_senders(tid):
         return []
 
 
-def sweep(rules, apply_writes):
+def sweep(rules, apply_writes, caller=None):
     now = time.time()
     today = datetime.date.today().isoformat()
     rows = identities()
     already = suppressed_keys()
-    bed_slugs, bed_names, departed, readable = scan_people()
+    bed_slugs, bed_names, departed, readable, withheld = scan_people(caller)
     props = []
     skipped = {"already_suppressed": 0, "bedrock": 0, "personal_address": 0,
                "not_last_word": 0}
@@ -207,7 +218,7 @@ def sweep(rules, apply_writes):
 
     if not readable:
         return {"proposed": [], "applied": [], "skipped": skipped,
-                "people_readable": False, "identities_considered": len(rows)}
+                "people_readable": False, "people_withheld": withheld, "identities_considered": len(rows)}
 
     by_email = {}
     for r in rows:
@@ -264,7 +275,7 @@ def sweep(rules, apply_writes):
                 applied.append(p)
         write_til(applied)
     return {"proposed": props, "applied": applied, "skipped": skipped,
-            "people_readable": True, "identities_considered": len(rows)}
+            "people_readable": True, "people_withheld": 0, "identities_considered": len(rows)}
 
 
 def write_til(applied):
@@ -296,8 +307,9 @@ def main():
     ap.add_argument("--apply", action="store_true", help="write the proposals (default: dry run)")
     ap.add_argument("--rules", default="farewell,terminated", help="comma list: farewell,terminated")
     ap.add_argument("--json", action="store_true")
+    MP.add_as(ap)
     a = ap.parse_args()
-    res = sweep({x.strip() for x in a.rules.split(",") if x.strip()}, a.apply)
+    res = sweep({x.strip() for x in a.rules.split(",") if x.strip()}, a.apply, a.caller)
     if a.json:
         print(json.dumps(res, indent=2))
     else:
@@ -308,8 +320,12 @@ def main():
         for p in res["proposed"]:
             print("  %-10s %-32s %-22s %s"
                   % (p["rule"], p["key"], p["name"][:22], p["reason"][:56]))
-        if not res["people_readable"]:
-            print("  people dir unreadable — proposed nothing (BEDROCK could not be excluded)")
+        if not res["people_readable"] and res["people_withheld"]:
+            print("  %d person file(s) withheld by the WHOM gateway (front matter it cannot read) — "
+                  "proposed nothing (BEDROCK could not be excluded)" % res["people_withheld"])
+        elif not res["people_readable"]:
+            print("  people files not readable (no directory, or --as names no tool with the whole file) — "
+                  "proposed nothing (BEDROCK could not be excluded)")
     return 0
 
 

@@ -5,6 +5,11 @@ calendar (calendar.db) + todos (Things SQLite) + mail (exo-mail brief) + journal
 (a dated markdown note), plus who each of today's attendees is to you, resolved
 through the relationship mesh (mesh.db). Read-only; composes, never writes.
 `--json` for agents. Nothing here touches a calendar, an invite, or a network.
+`--as TOOL` names the tool that asks: whether an attendee is a designated (bedrock) relationship
+is read from the person files only through the WHOM gateway, for a tool the owner gave the whole
+file; with no --as it is unknown (null), as with no person-file directory, and so is a person whose
+file the gateway withholds. The person-file link the mesh holds (`person_file`) is shown only to a
+tool the owner gave a level: with no --as it is null.
 """
 import os, sys, json, re, sqlite3, glob, subprocess, time, datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -13,7 +18,8 @@ import mesh_person as _MP
 
 CAL = CFG.store_path("calendar.db")
 EXO_MAIL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "exo-mail")
-JSON = "--json" in sys.argv
+CALLER, ARGS = _MP.take_as(sys.argv[1:])   # who asks: this launch's own --as, and nothing else
+JSON = "--json" in ARGS
 # Above this, an invite is an all-hands and per-person context is noise, not context.
 # A constant rather than a setting: nothing needs a second value, and a switch that
 # lingers is a liability (ADR-0055).
@@ -62,34 +68,34 @@ def _mesh_index():
     return idx
 
 def _bedrock():
-    """(slugs, normalized names, readable) for people files carrying `bedrock: true`. Calls the
-    one shared rule, mesh_person.bedrock_index, that this and exo-mail's _bedrock_slugs and the
-    prep brief all read (design.md D9) -- an unreadable directory reads as unknown, never as
-    false, and never raises."""
-    return _MP.bedrock_index(CFG.people_dir())
+    """The BEDROCK index (mesh_person.bedrock_index) for people files carrying `bedrock: true`. The
+    one shared rule that this and exo-mail's _bedrock_slugs and the prep brief all read (design.md
+    D9), through the WHOM gateway as this launch's --as -- an unreadable directory, a caller without
+    the whole file, and a file the gateway withholds read as unknown, never as false, and never
+    raise. Also whether the person-file links the mesh holds may be shown to this caller."""
+    return _MP.bedrock_index(CALLER), _MP.links_shown(CALLER)
 
 def _relationship(addr, idx, bed, now):
     """One attendee, as a line of standing: who they are, how long since any channel
     carried a word, which channel that was, and whether this is a designated
     relationship. An address the mesh does not know is LISTED, not dropped — "no
     history with this person" is itself the context this surface exists to give."""
-    slugs, bnames, readable = bed
+    index, shown = bed
     r = idx.get(addr)
     if r is None:
         return {"email": addr, "name": addr, "known": False, "last_contact_days": None,
-                "freshest": None, "channels": [], "bedrock": (False if readable else None),
+                "freshest": None, "channels": [], "bedrock": (False if index[2] else None),
                 "person_file": None}
     lc = r["last_contact"] or 0
     fresh = None
     for ch, val in (("email", r["email_last"]), ("imessage", r["imsg_last"]), ("calendar", r["cal_last"])):
         if val and abs(val - lc) < 1.0: fresh = ch; break
     pf = (CFG.row_get(r, "person_file") or "").lower()
-    norm = " ".join(sorted(re.findall(r"[a-z0-9]+", (r["name"] or "").lower())))
     return {"email": addr, "name": r["name"] or addr, "known": True,
             "last_contact_days": (int((now - lc) / 86400) if lc else None),
             "freshest": fresh, "channels": (r["channels"].split("+") if r["channels"] else []),
-            "bedrock": (None if not readable else bool((pf and pf in slugs) or (norm and norm in bnames))),
-            "person_file": pf or None}
+            "bedrock": _MP.bedrock_of(index, pf, r["name"]),
+            "person_file": (pf or None) if shown else None}
 
 def things_counts():
     """(counts, None) once the Things database was opened and BOTH counts were read, else

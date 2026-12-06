@@ -45,33 +45,38 @@ exo-mail contact drift --days 120            # quiet across ALL channels
 
 `contact show` resolves through the mesh, so it answers for the *person*, not the
 address you happened to type: every address and phone they own, per-channel counts
-and recency, who tends to initiate, the linked person file if you keep one, and their
-recent threads.
+and recency, who tends to initiate, the linked person file if you keep one (shown only
+when `--as` names a tool you gave a level; see below), and their recent threads.
 
 ```sh
-exo-mail bedrock candidates
-exo-mail bedrock candidates --min-span 10 --alive-months 6 --json
+exo-mail bedrock candidates --as exo
+exo-mail bedrock candidates --as exo --min-span 10 --alive-months 6 --json
 ```
 
-Read-only. See [01-CONCEPTS.md](01-CONCEPTS.md#bedrock) for the four criteria and why
-the fourth is yours.
+Read-only. Each candidate's `status` comes from your person files, through the WHOM
+gateway, and only for a tool you gave the whole file; without `--as` it is empty. See
+[01-CONCEPTS.md](01-CONCEPTS.md#bedrock) for the four criteria and why the fourth is yours.
 
 ### One person as a WHOM.md record
 
 ```sh
-exo-mesh-whom jordan@acme.example              # or a phone number, or a full name
-exo-mesh-whom "Jordan Rivera" --max-chars 1200  # cut to fit, in the format's own order
-exo-mesh-whom jordan@acme.example --quotes      # allow their words, inside double quotes
-exo-mesh-whom jordan@acme.example --save        # refresh your WHOM.md file about them
+exo-mesh-whom --as exo jordan@acme.example              # or a phone number, or a full name
+exo-mesh-whom --as exo "Jordan Rivera" --max-chars 1200  # cut to fit, in the format's own order
+exo-mesh-whom --as exo jordan@acme.example --quotes      # allow their words, inside double quotes
+exo-mesh-whom --as exo jordan@acme.example --save        # refresh your WHOM.md file about them
 ```
+
+`--as` names the tool that asks, and your settings give that tool its level (see
+"Who may read a person's file" below); with no `--as` the answer is `FORBIDDEN`.
 
 The answer to "who is this person to me?" as one WHOM.md record — the open format at
 https://github.com/AaronRoeF/whom: Who, History, Open (what one of you said you will
 do) and Mutual (what you both said), a source and a date on every line. What it finds
 in mail is marked `unconfirmed`, and it never infers a Mutual entry. Someone it does not
-know, or a name two people share, is a record too, never a guess. With `--save` it
-keeps one WHOM.md file per person that you can correct by hand: a later run refreshes
-it and leaves every line of yours as you wrote it. See
+know, or a name two people share, is a record too, never a guess. Addresses and numbers
+carry the labels of your contact cards, and where two cards disagree the most recently
+edited one wins. With `--save` it keeps one WHOM.md file per person that you can correct
+by hand: a later run refreshes it and leaves every line of yours as you wrote it. See
 [06-COMMANDS.md](06-COMMANDS.md#you-want-who-someone-is-to-you-in-one-record--exo-mesh-whom).
 
 ---
@@ -121,26 +126,28 @@ from your own sent mail of the last 200 days. It is a checklist, not prose.
 ## See the whole day in one read
 
 ```sh
-exo-mesh                 # the whole day, one local read
+exo-mesh --as exo        # the whole day, one local read
 exo-mesh caps            # what you can do
-exo-day --json           # the same, for a program
+exo-day --as exo --json  # the same, for a program
 exo-mail brief           # reply queue + drifting relationships
 exo-mail brief --drift-days 180 --json
 ```
 
 `exo-day` composes the calendar replica, your Things 3 task counts (macOS only; the
 section is omitted if Things is not installed), an `exo-mail brief` subprocess, and
-whether today's dated note exists under `EXO_MAIL_NOTES`. It only reads.
+whether today's dated note exists under `EXO_MAIL_NOTES`. It only reads, and adds one
+line to the access record when it asks the WHOM gateway for the bedrock flags; with no
+`--as` those flags are unknown and no person file is linked.
 
 ---
 
 ## Ask what changed in your relationships since a window
 
 ```sh
-exo-mesh since                                  # last 7 days, all three sections
-exo-mesh since --since 26h --include diff       # just the enrichment candidates
-exo-mesh since --horizon 3d --include meetings  # meetings ahead, attendees resolved
-exo-mesh since --since 2026-09-01 --min-signal 2
+exo-mesh since --as exo                                  # last 7 days, all three sections
+exo-mesh since --as exo --since 26h --include diff       # just the enrichment candidates
+exo-mesh since --as exo --horizon 3d --include meetings  # meetings ahead, attendees resolved
+exo-mesh since --as exo --since 2026-09-01 --min-signal 2
 ```
 
 `exo-mesh-since` answers the question an enrichment pass otherwise asks a model to
@@ -160,7 +167,9 @@ research. Three sections:
   carries the observation that produced it, so a caller can show its work.
 
 It is deterministic, offline, and read-only: no model, no key, no network on the query
-path, and it writes nothing — not a person file, not a tag, not a store. A person file
+path, and it writes nothing but its lines in the access record — not a person file, not a
+tag. The person files reach it through the WHOM gateway, and only for a tool you gave the
+whole file: with no `--as` the diff has no person file to compare. A person file
 is your judgment; the mesh is derived evidence, and the diff reports the disagreement
 without ever ranking one above the other.
 
@@ -203,7 +212,7 @@ exo-mail doctor                   # the one to run when something is off
 exo-mail storage                  # what is using disk, ranked ways to reclaim it
 exo-mail-sync.sh                  # the whole pipeline, by hand
 exo-mail-index                    # incremental embed of new mail
-exo-mail-contacts                 # rebuild the correspondent index (~2 min)
+exo-mail-contacts --as exo        # rebuild the correspondent index (~2 min)
 exo-mail-contacts-merge           # rebuild the contact spine
 exo-mesh-resolve                  # rebuild mesh.db
 exo-mesh-resolve --test           # same computation, writes nothing
@@ -219,9 +228,25 @@ Two that write outside their own store, both documented in
 ```sh
 EXO_DRY=1 exo-mail-ensure-labels  # would-create report; drop EXO_DRY to create
 EXO_DRY=1 exo-mail-label-backfill
-exo-mesh-bedrock-apply            # dry-run by default
-exo-mesh-bedrock-apply --apply    # writes person files
+exo-mesh-bedrock-apply --as exo           # dry-run by default
+exo-mesh-bedrock-apply --as exo --apply   # writes person files, through the WHOM gateway
 ```
+
+### Who may read a person's file
+
+A command that reads the person files (the correspondent index, `exo-mesh since`, `exo-mesh
+prep`, the day surface, the suppress sweep, the warm path, the BEDROCK candidates) reads them
+only through the WHOM gateway, as the tool its `--as` names. With no `--as`, or for a tool the
+owner gave less than the whole file, it reads none: bedrock is unknown and no person file is
+linked, as with no person-file directory configured.
+
+You give each tool its level in `whom-access.json` in `EXO_MAIL_CONFIG_DIR`; copy
+`whom-access.example.json` from the checkout and edit it. A level is `none` (nothing),
+`record` (the record made from the file, with no line of its Private section) or `file` (the
+whole file). With no settings file, `exo` has the whole file and every other tool has nothing.
+Every call that asks the gateway for a person adds one line to `whom-access.jsonl` in the
+store: the time, the tool, the operation, the person, the level and whether it was refused.
+It holds no content.
 
 ---
 
@@ -232,13 +257,16 @@ exo-mail mcp                # stdio JSON-RPC
 exo-mail mcp --read-only    # the same, without the two tools that write
 ```
 
-Fourteen tools. Twelve only read: `search`, `conversation`, `relationship`, `semantic`,
-`box`, `thread`, `contact`, `calendar`, `day`, `since`, `prep`, `whom`. Two leave something
+Fifteen tools. Thirteen only read: `search`, `conversation`, `relationship`, `semantic`,
+`box`, `thread`, `contact`, `calendar`, `day`, `since`, `prep`, `whom`, `whom_draft_check`.
+A server started for a tool the owner gave the whole-file level (`exo-mail mcp --as <tool>`)
+lists one more that only reads, `whom_file`. Two leave something
 behind: `tag` (local tags) and `reply_draft` (a Gmail draft). Irreversible verbs are not
 served, because they do not exist ([03-SAFETY.md](03-SAFETY.md)).
 
 `--read-only`, or `EXO_MAIL_MCP_READ_ONLY=1` in the environment or the config file,
-serves the twelve: `tag` and `reply_draft` are not listed, and a call to either is
+serves only the tools that read: the thirteen, and `whom_file` too on a server whose tool
+has the whole-file level. `tag` and `reply_draft` are not listed, and a call to either is
 refused. Use it for an agent that should look and never touch.
 
 A call a tool cannot make sense of (a missing argument, a wrong type, a value outside a
@@ -268,5 +296,12 @@ argument `mcp` (add `"--read-only"` to `args` for the read-only server):
 ```
 
 Print the absolute path with `echo "$PWD/bin/exo-mail"` from the checkout.
+
+Add `"--as", "<tool>"` to `args` to name the tool this server answers for: without it,
+`whom` answers `FORBIDDEN` and no person file is linked. `exo` has the whole file unless
+your settings say otherwise, so name it only for your own agent. Naming a tool that has a
+level also turns off the draft check on `reply_draft`, unless your settings give that tool
+`"draft_check": true`: a server with no `--as` checks every draft to someone else against
+your private notes; one started `--as exo` checks none until you set it.
 
 `exo-mail skill` prints a compact capability summary written for an agent to read.

@@ -13,8 +13,9 @@ cluster becomes one canonical person with merged fields, provenance, and a
 quality flag (clean / dead / garbage). Company names are standardized.
 
 Writes: contacts-master.json + contacts-master.md in the work dir, and
-contacts-master.db in the store (the mesh master store). Touches no cloud,
-no Contacts app, no source.
+contacts-master.db in the store (the mesh master store): `master`, one merged
+row per person, and `cards`, each source card behind it with its labels and its
+modification date. Touches no cloud, no Contacts app, no source.
 """
 import json, os, re, sys, sqlite3, glob, collections, subprocess, datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -27,6 +28,8 @@ SOCIAL_ORGS = ("twitter", "linkedin", "facebook", "instagram", "x corp", "tiktok
 NONPERSON = ("no-reply", "noreply", "donotreply", "do-not-reply", "remove@", "unsubscribe",
              "everyone@", "info@", "support@", "sales@", "admin@", "postmaster@", "mailer-daemon")
 SHARED_KEY_NAMEMAX = 4      # a key on >4 distinct names = shared/office line, don't link
+APPLE_EPOCH = 978307200     # 2001-01-01 UTC in Unix seconds: Apple's dates count from there
+RFC3339 = re.compile(r"^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?([Zz]|[+-]\d{2}:\d{2})$")
 
 def nphone(v):
     v = re.split(r"(?i)[x;,]|ext", v or "", 1)[0]   # drop extension before digit-extraction
@@ -55,8 +58,41 @@ def icloud_db():
             return s
     return max(srcs, key=os.path.getmtime) if srcs else None
 
+def apple_day(v):
+    """An Apple date (seconds from 2001-01-01 UTC) as YYYY-MM-DD in UTC, or None."""
+    try:
+        return datetime.datetime.fromtimestamp(float(v) + APPLE_EPOCH, datetime.timezone.utc).date().isoformat()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+def google_day(pr):
+    """The day a People API contact card was last edited, as YYYY-MM-DD in UTC, or None: the newest
+    updateTime among its metadata.sources of type CONTACT or of no type. A PROFILE, ACCOUNT or
+    DOMAIN_PROFILE source is the person's own profile, not the card, and never dates it."""
+    best = None
+    for src in ((pr.get("metadata") or {}).get("sources") or []):
+        src = src or {}
+        if (src.get("type") or "CONTACT") != "CONTACT":
+            continue
+        m = RFC3339.match(str(src.get("updateTime") or ""))
+        if not m:
+            continue
+        y, mo, d, h, mi, se, z = m.groups()
+        try:
+            t = datetime.datetime(int(y), int(mo), int(d), int(h), int(mi), int(se), tzinfo=datetime.timezone.utc)
+        except ValueError:
+            continue
+        if z.upper() != "Z":
+            off = datetime.timedelta(hours=int(z[1:3]), minutes=int(z[4:6]))
+            t = t - off if z[0] == "+" else t + off
+        best = t if best is None or t > best else best
+    return best.date().isoformat() if best else None
+
 def load_records():
-    recs = []  # each: {source, sid, first, last, org, title, emails[], phones[]}
+    # each: {source, sid, first, last, disp, org, title, emails[], phones[], card}. The first fields
+    # feed the merged master row exactly as before the card table; `card` is the source card as it
+    # stands, for the `cards` table only: {modified, org, title, emails[[value, label]], phones[...]}.
+    recs = []
     for acct in CFG.accounts():
         p = os.path.join(PROJ, "gcontacts-%s.json" % acct)
         if not os.path.exists(p):
@@ -64,22 +100,37 @@ def load_records():
         for pr in json.load(open(p))["people"]:
             nm = (pr.get("names") or [{}])[0]
             org = (pr.get("organizations") or [{}])[0]
+            emails = [[e.get("value"), e.get("type") or ""] for e in pr.get("emailAddresses", []) if e.get("value")]
+            phones = [[x.get("value"), x.get("type") or ""] for x in pr.get("phoneNumbers", []) if x.get("value")]
             recs.append({"source": acct, "sid": pr.get("resourceName"),
                          "first": nm.get("givenName"), "last": nm.get("familyName"),
                          "disp": nm.get("displayName"), "org": org.get("name"), "title": org.get("title"),
-                         "emails": [e.get("value") for e in pr.get("emailAddresses", []) if e.get("value")],
-                         "phones": [x.get("value") for x in pr.get("phoneNumbers", []) if x.get("value")]})
+                         "emails": [v for v, _ in emails], "phones": [v for v, _ in phones],
+                         "card": {"modified": google_day(pr), "org": org.get("name"), "title": org.get("title"),
+                                  "emails": emails, "phones": phones}})
     db = icloud_db()
     if db:
         c = sqlite3.connect("file:%s?mode=ro" % db, uri=True)
+        def by_pk(table, col):
+            # {Z_PK: col}. An older book lacks the date, role and label columns: each reads as None.
+            # A query of its own, so the queries the master is built from stay as they were.
+            return dict(c.execute("SELECT Z_PK,%s FROM %s" % (CFG.col_of(c, table, col) or "NULL", table)))
         rows = {pk: {"source": "icloud", "sid": uid, "first": fn, "last": ln, "disp": None,
                      "org": org, "title": None, "emails": [], "phones": []}
                 for pk, uid, fn, ln, org in c.execute(
                     "SELECT Z_PK,ZUNIQUEID,ZFIRSTNAME,ZLASTNAME,ZORGANIZATION FROM ZABCDRECORD")}
-        for owner, num in c.execute("SELECT ZOWNER,ZFULLNUMBER FROM ZABCDPHONENUMBER"):
-            if owner in rows and num: rows[owner]["phones"].append(num)
-        for owner, ad in c.execute("SELECT ZOWNER,ZADDRESS FROM ZABCDEMAILADDRESS"):
-            if owner in rows and ad: rows[owner]["emails"].append(ad)
+        modified, title = by_pk("ZABCDRECORD", "ZMODIFICATIONDATE"), by_pk("ZABCDRECORD", "ZJOBTITLE")
+        for pk, r in rows.items():
+            r["card"] = {"modified": apple_day(modified.get(pk)), "org": r["org"], "title": title.get(pk),
+                         "emails": [], "phones": []}
+        label = by_pk("ZABCDPHONENUMBER", "ZLABEL")
+        for pk, owner, num in c.execute("SELECT Z_PK,ZOWNER,ZFULLNUMBER FROM ZABCDPHONENUMBER"):
+            if owner in rows and num:
+                rows[owner]["phones"].append(num); rows[owner]["card"]["phones"].append([num, label.get(pk) or ""])
+        label = by_pk("ZABCDEMAILADDRESS", "ZLABEL")
+        for pk, owner, ad in c.execute("SELECT Z_PK,ZOWNER,ZADDRESS FROM ZABCDEMAILADDRESS"):
+            if owner in rows and ad:
+                rows[owner]["emails"].append(ad); rows[owner]["card"]["emails"].append([ad, label.get(pk) or ""])
         c.close()
         recs.extend(rows.values())
     return recs
@@ -180,7 +231,8 @@ def main():
                 "sources": sorted(srcs), "n_sources": len(srcs), "source_ids": dict(sids),
                 "quality": q, "flags": flags}
 
-    persons = [build(idxs) for idxs in clusters.values()]
+    groups = list(clusters.values())    # one person per group; master.id is the group's index
+    persons = [build(idxs) for idxs in groups]
     for i, p in enumerate(persons):
         p["id"] = "c%05d" % i
     # company-rename edits (variant -> canonical) for the review surface
@@ -225,6 +277,19 @@ def main():
     # halves are two because an old merge rewrites the table and never touches user_version, which
     # lives in the file's header; the column goes with the table it drops.
     con.execute("PRAGMA user_version = %d" % PHONES_FORMAT)
+    # Each source card behind a master row, as the card holds it: its own organisation and role, its
+    # addresses and numbers as JSON [value, label] pairs in the card's order (the label as the source
+    # spells it, or ""), and the day it was last edited (YYYY-MM-DD, UTC; NULL when the source gives
+    # none). exo-mesh-whom reads them; `master` above stays as every other reader knows it.
+    con.execute("DROP TABLE IF EXISTS cards")
+    con.execute("""CREATE TABLE cards(master_id INTEGER, source TEXT, sid TEXT, modified TEXT,
+                   org TEXT, title TEXT, emails TEXT, phones TEXT)""")
+    for i, idxs in enumerate(groups):
+        for j in idxs:
+            r, k = recs[j], recs[j]["card"]
+            con.execute("INSERT INTO cards VALUES(?,?,?,?,?,?,?,?)",
+                        (i, r["source"], r["sid"], k["modified"], k["org"] or "", k["title"] or "",
+                         json.dumps(k["emails"]), json.dumps(k["phones"])))
     con.commit(); con.close()
 
     # human summary

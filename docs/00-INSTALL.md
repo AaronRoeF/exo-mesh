@@ -169,7 +169,7 @@ notmuch count '*'
 
 ```sh
 cd ~/exo-mail
-./bin/exo-mail-contacts       # correspondent index  -> contacts.db   (~2 min)
+./bin/exo-mail-contacts --as exo   # correspondent index  -> contacts.db   (~2 min)
 ./bin/exo-mail-classify       # bucket newsletters, receipts, notifications
 ./bin/exo-mail doctor         # is everything wired?
 ```

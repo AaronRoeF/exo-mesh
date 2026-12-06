@@ -27,7 +27,10 @@ INVARIANTS
   * suppression is SHOWN, not applied. Someone whose work address you silenced may still
     be the right person to ask; that is a human call, so the row is flagged rather than
     dropped.
-  * a bedrock connector is flagged too -- a long relationship is a different kind of ask.
+  * a bedrock connector is flagged too -- a long relationship is a different kind of ask. The
+    flag comes from the person files' front matter, read only through the WHOM gateway as the
+    tool --as names (one headers call); with no --as, or a tool without the whole file, no
+    connector is flagged, as with no person-file directory.
   * you are never your own connector.
 
 Exit 0 with an empty list when nothing connects; that is an answer, not a failure.
@@ -35,6 +38,7 @@ Exit 0 with an empty list when nothing connects; that is an answer, not a failur
 import os, sys, re, json, time, sqlite3, subprocess, itertools, collections, datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import exomail_config as CFG
+import mesh_person as MP
 
 MESH = CFG.store_path("mesh.db")
 CAL  = CFG.store_path("calendar.db")
@@ -175,23 +179,11 @@ def suppressed_keys():
     return out
 
 
-def bedrock_names():
-    d = CFG.people_dir()
-    names = set()
-    if not d or not os.path.isdir(d):
-        return names
-    for fn in os.listdir(d):
-        if not fn.endswith(".md"):
-            continue
-        try:
-            head = open(os.path.join(d, fn), encoding="utf-8", errors="ignore").read(2000)
-        except OSError:
-            continue
-        if re.search(r"^bedrock:\s*true\s*$", head, re.M):
-            m = re.search(r"^name:\s*(.+?)\s*$", head, re.M)
-            names.add(norm(m.group(1) if m else fn[:-3].replace("-", " ")))
-    names.discard("")
-    return names
+def bedrock_names(caller):
+    """The normalized names of the people whose front matter says `bedrock: true`: the one shared
+    rule, mesh_person.bedrock_index, through the WHOM gateway as `caller`. Empty when the caller
+    gets no people data: no connector is flagged then."""
+    return MP.bedrock_index(caller)[1]
 
 
 def main():
@@ -203,6 +195,7 @@ def main():
     ap.add_argument("--min-edges", type=int, default=1,
                     help="drop connectors with fewer than N shared meetings+threads")
     ap.add_argument("--json", action="store_true")
+    MP.add_as(ap)
     a = ap.parse_args()
 
     rows, by_key = identities()
@@ -221,7 +214,8 @@ def main():
     m_edges, m_recent, m_upcoming = meeting_edges(target_addrs)
     t_edges = thread_edges(target_addrs)
     sup = suppressed_keys()
-    bed = bedrock_names()
+    bed = bedrock_names(a.caller)
+    shown = MP.links_shown(a.caller)   # whether the person-file links the mesh holds may be shown
     now = time.time()
 
     seen, out = set(), []
@@ -262,7 +256,7 @@ def main():
             "next_meeting_together": (
                 {"when": datetime.date.fromtimestamp(up[0]).isoformat(), "title": up[1]}
                 if up else None),
-            "person_file": CFG.row_get(r, "person_file") or None})
+            "person_file": (CFG.row_get(r, "person_file") or None) if shown else None})
     out.sort(key=lambda x: (-x["score"], -(x["meetings_together"])))
     out = out[:a.limit]
 

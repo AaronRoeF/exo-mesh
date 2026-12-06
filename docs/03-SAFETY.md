@@ -21,9 +21,11 @@ endpoint and stop. A human opens Gmail and presses Send.
 
 The same is true of destructive Gmail verbs: nothing in this repository calls
 `messages.trash`, `messages.delete`, or sets `SPAM`. The MCP server
-(`exo-mail mcp`) serves fourteen tools — `search`, `conversation`, `relationship`,
-`semantic`, `box`, `thread`, `contact`, `calendar`, `day`, `since`, `prep`, `whom`, `tag`,
-`reply_draft` — and that list is the whole surface. Every one of them declares its
+(`exo-mail mcp`) serves fifteen tools — `search`, `conversation`, `relationship`,
+`semantic`, `box`, `thread`, `contact`, `calendar`, `day`, `since`, `prep`, `whom`,
+`whom_draft_check`, `tag`, `reply_draft` — and that list is the whole surface for any caller;
+a server started for a tool the owner gave the whole-file level (`--as <tool>`) lists one
+more, `whom_file`, which only reads. Every one of them declares its
 effect class in MCP `annotations`; only `tag` and `reply_draft` are not read-only.
 
 Started as `exo-mail mcp --read-only` (or with `EXO_MAIL_MCP_READ_ONLY=1`), the server
@@ -64,11 +66,13 @@ path on your machine is passed back to the caller.
 that owns it rebuilds it.
 
 One exception, and it is not derived: `whom/`, your WHOM.md files
-(https://github.com/AaronRoeF/whom), one per person. Only `exo-mesh-whom --save` writes
-there, one file at a time, by a temporary file and a rename; it never overwrites a file
-that does not pass the format's lint or that names another owner, and it leaves every
-line you wrote below the front matter, and your `## Private` section, exactly as they
-were. In the front matter it rewrites `as_of`, marks the file `whom: 0.2`, adds `since`
+(https://github.com/AaronRoeF/whom), one per person. Only the WHOM gateway
+(`bin/whom_gateway.py`) writes there: `exo-mesh-whom --save` hands it a refreshed record,
+and `exo-mesh-bedrock-apply --apply` (the `exo` tool only) has it add your `bedrock` keys and one
+dated note. It writes one file at a time, by a temporary file and a rename; it never
+overwrites a file that does not pass the format's lint or that names another owner, and it
+leaves every line you wrote below the front matter, and your `## Private` section, exactly
+as they were. On a save, in the front matter it rewrites `as_of`, marks the file `whom: 0.2`, adds `since`
 once, and adds an address, a number, an organisation or a role the file lacks, logging
 each of those in History; it replaces and removes no value you hold. Private notes under
 a Markdown heading that names Private are not served, also when that heading is not
@@ -78,6 +82,23 @@ it is fixed. A line that is not a Markdown heading (`<h2>Private</h2>`, `> ## Pr
 write the heading as `## Private`.
 Nothing rebuilds these files: back them up.
 `EXO_MAIL_WHOM` moves the directory. The MCP tool `whom` never writes.
+
+Beside them the gateway keeps, each mode 600: `whom-access.jsonl`, one line for each call
+that asks for a person (the time, the tool, the operation, the person, the level, whether
+it was refused; never a line of a file, a value or a path); and its state,
+`whom-proposals.json`, `whom-last-seen.json` and `whom-private.json` (a fingerprint of each
+Private section, not its text). They are not derived either.
+
+Three things to know before you give a tool a level. A fleet job (`job:<name>`) is a trusted
+writer whatever its level: set to `record` it reads no private line, and what it saves is still
+merged as a confirmed record, not kept as a proposal, so give a level only to a job whose record
+you would trust in the file. A caller with no level can test guessed short lines against your
+private notes through the draft check: the answer to each try is only blocked or not, never
+whose notes or which words, and each try is one line in the access record. And a settings entry
+named as no caller can be (`job:com.example.reader`, `Job:Reader`; a job is `job:` and
+lowercase letters, digits and hyphens) makes the whole file unusable: every caller, `exo`
+included, gets nothing. `exo-mail whom-gateway levels --as exo` names the entry on its error
+output; every other command only answers FORBIDDEN.
 
 ### notmuch tags — local, reversible, namespaced
 
@@ -107,13 +128,18 @@ outside the `exo/` prefix.
 |---|---|---|
 | `exo-mail reply` / `compose` / `reconnect -m` | a Gmail **draft** | writes on every call — by design; a draft is not a send |
 | `exo-mail-commitments` | Things 3 tasks, via the `things:///add` URL scheme | **dry run.** `--apply` is required to file anything |
-| `exo-mesh-bedrock-apply` | markdown person files under `EXO_MAIL_PEOPLE` | **dry run.** `--apply` writes; exits 2 if no people directory is configured |
+| `exo-mesh-bedrock-apply` | person files, through the WHOM gateway | **dry run.** `--apply` writes; runs as `--as exo` alone; exits 2 if the person files cannot be read |
 | `exo-mail-archdoc` | one generated markdown file at `EXO_MAIL_ARCHDOC_OUT` | overwrites that one file on every run. `--print` writes nothing; `--check` diffs |
 | `exo-mail-sync.sh` | copies `sender-rules.tsv`, `mesh-suppress.tsv`, `contacts-master-strip.tsv` to `EXO_MAIL_STATE_BACKUP` | step is skipped entirely when that variable is unset |
 
-`exo-mesh-bedrock-apply` never clobbers: on an existing person file it inserts
-frontmatter keys and appends one interaction line. It creates a file only where none
-exists.
+`exo-mesh-bedrock-apply` writes through the WHOM gateway and is the owner's alone: with
+any `--as` but `exo` it changes nothing and says so. On an existing person file it sets
+`bedrock: true` and `bedrock_confirmed`, and appends one dated note; when the file said
+`bedrock: false` (an earlier call of yours) the note holds that old value. No other key is
+ever changed. Whose file a person has is settled while it plans, by the file's name and by the
+addresses its front matter lists, so the dry run names the file `--apply` writes. It creates a
+file only where none was found, by the name's slug and never by an address; the new file holds
+no address.
 
 `exo-mesh-since` reads the same person files and writes **none** of them. It reports
 where a file and the mesh disagree and stops there: the row carries both values and

@@ -50,7 +50,7 @@ if a and a[0] in ("caps", "capabilities", "help", "-h", "--help"):
     print("  exo-mesh conversation <person>   one person's mail + texts, one timeline")
     print("  exo-mesh relationship <person>   one relationship's dynamics: streaks, gaps, initiation")
     print("  exo-mesh prep <meeting-id>    one meeting's brief: who's coming, standing, one action")
-    print("  exo-mesh whom <person>        who this person is to you, as one WHOM.md record")
+    print("  exo-mesh whom --as exo <person>  who this person is to you, as one WHOM.md record")
     print("  exo-mail brief               the reply queue + drifting relationships")
     print("  exo-mail box imbox           real correspondence, newsletters filtered")
     print("  exo-mail contact show <name> one whole person across all addresses")
@@ -59,6 +59,9 @@ if a and a[0] in ("caps", "capabilities", "help", "-h", "--help"):
     print("  exo-mail search|semantic ..  keyword or meaning search, offline")
     print("  exo-cal stats                local calendar replica (3 sources)")
     print("  exo-mail-filter add <s> <b>  pin a sender to a bucket, permanently")
+    print("\n  Person files are read only through the WHOM gateway, as the tool --as names")
+    print("  (--as exo for you). Without it: bedrock is unknown, no person file is linked,")
+    print("  and the WHOM.md record answers FORBIDDEN.")
     _caps = CFG.caps_url()
     if _caps:
         print("\n  full reminder: %s" % _caps)
