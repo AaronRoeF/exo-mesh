@@ -13,7 +13,7 @@ TCC: chat.db is protected by Full Disk Access. Without it this reads ZERO ROWS
 WITH NO ERROR -- indistinguishable from an empty database. Every path below
 asserts rows>0 and fails loud rather than succeeding quietly.
 """
-import json, os, sqlite3, sys, time, shutil, datetime
+import fcntl, json, os, sqlite3, sys, time, shutil, datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import exomail_config as CFG
 
@@ -23,7 +23,8 @@ ROOT   = CFG.store_path("imessage")
 SNAP   = f"{ROOT}/snapshot.db"
 STATE  = f"{ROOT}/.state.imessage.json"
 AUDIT  = CFG.store_path("audit.jsonl")
-LOCK   = f"{ROOT}/.snapshot.lock.d"
+LOCK   = f"{ROOT}/.snapshot.lock"
+OLD_LOCK = f"{ROOT}/.snapshot.lock.d"   # the mkdir lock used until 2026-12-26; see cmd_snapshot
 
 def ts(): return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 def audit(**kw):
@@ -65,9 +66,16 @@ def probe(path):
 def cmd_snapshot(argv):
     t0 = time.time()
     os.makedirs(ROOT, exist_ok=True)
-    try: os.mkdir(LOCK)
-    except FileExistsError:
+    # One snapshot at a time, by flock(2) on a descriptor this process keeps open: the kernel holds
+    # the lock and drops it when the process exits, is killed, or the machine reboots. The lock was a
+    # directory made with mkdir. A run interrupted on 2026-11-30 left it behind, and every snapshot
+    # after it printed "skip: snapshot already running" and exited 0 for 26 days.
+    lock = open(LOCK, "w")
+    try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
         print("skip: snapshot already running"); return 0
+    try: os.rmdir(OLD_LOCK)          # the old directory lock means nothing now
+    except OSError: pass
     try:
         if not os.path.exists(LIVE): die("chat.db not found", path=LIVE)
 
@@ -124,8 +132,7 @@ def cmd_snapshot(argv):
         print(f"ok  rows={snap_n:,}  new={new_rows:,}  cursor {prev} -> {snap_max}  {secs}s")
         return 0
     finally:
-        try: os.rmdir(LOCK)
-        except Exception: pass
+        lock.close()
 
 # ------------------------------------------------------------------ status
 def cmd_status(argv):

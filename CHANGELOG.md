@@ -4,6 +4,10 @@ Releases of exo-mesh. Each entry names the source commit it was exported from.
 
 ---
 
+## [2026-12-27] — v0.7.1 — Fix: exo-imsg takes its snapshot lock with flock, so a snapshot that is interrupted no longer leaves a lock behind that makes every later snapshot skip. The old .snapshot.lock.d directory is removed on the next run.
+- Source commit: b396f20
+
+
 ## [2026-12-06] — v0.7.0 — Breaking: whom over MCP and exo-mesh whom answer FORBIDDEN until the caller is named. Start the server as exo-mail mcp --as <tool>, pass --as on the command line, and give each tool a level (none, record or file) in ~/.config/exo-mail/whom-access.json; a tool with no level gets nothing (see whom-access.example.json). New: one gateway opens every WHOM and people file, records each access, and writes through the WHOM 0.2 merge. Contact-card labels are kept on addresses and numbers; when two cards disagree the most recently edited wins; each change is dated and the old value stays in History. On the first save over a file written by an earlier version, a name, role or organization that differs from the card is kept and logged as your edit; it changes when that field changes on the card. A draft check (off unless set per tool) blocks a draft that repeats a line, or eight adjacent words, of a Private section three words or longer.
 - Source commit: c865d93
 
